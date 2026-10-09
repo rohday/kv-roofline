@@ -1,0 +1,9 @@
+# Normalize line endings across both contributors' machines
+* text=auto eol=lf
+
+# Binary formats
+*.pdf binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.svg text
