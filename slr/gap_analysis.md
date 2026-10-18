@@ -1,12 +1,12 @@
 # Research-Gap Analysis
 
-Each finding cites paper identifiers from `papers.csv`. A statement that no work does X is limited to the 17 logged web queries, 1 chaining pass and the 35 included papers, and is marked as such. This version supersedes the earlier one after targeted queries Q13 to Q17 and full-text reading of the closest papers (P031 to P035, P018, P021).
+Each finding cites paper identifiers from `papers.csv`. A statement that no work does X is limited to the 20 logged web queries, 1 chaining pass and the 36 included papers, and is marked as such. This version supersedes the earlier one after targeted queries Q13 to Q17 and full-text reading of the closest papers (P031 to P036, P018, P021).
 
 ## Findings That Revise the Preliminary Gap Analysis
 
 | Preliminary claim (`sota_gap_analysis_and_next_steps.md`) | Evidence | Revised statement |
 |---|---|---|
-| Existing tools use a flat single-tier roofline (Gap 1) | Holds for the closed-form roofline works P001, P002, P003, P020, P032. Does not hold for simulators: P004 and P035 model how off-chip traffic scales with on-chip capacity; P014 models memory-hierarchy traffic; P005 models multi-level memory tiers; P033 sweeps SRAM size. | Hierarchical memory modeling exists in simulators (P004, P005, P014, P033, P035). The gap is a lightweight closed-form hierarchical model for decode. |
+| Existing tools use a flat single-tier roofline (Gap 1) | Holds for the closed-form roofline works P001, P002, P003, P020, P032. Does not hold for simulators: P004 and P035 model how off-chip traffic scales with on-chip capacity; P014 models memory-hierarchy traffic; P005 models multi-level memory tiers; P033 sweeps SRAM size; P036 sweeps L2 size with an analytical hit/miss bandwidth model. | Hierarchical memory modeling exists in simulators (P004, P005, P014, P033, P035). The gap is a lightweight closed-form hierarchical model for decode. |
 | No work connects compression to silicon cost (Gap 2) | P021 reports about 8% area overhead and 90% attention energy reduction; P022 reports KV units at 1.42% of area; P031 co-searches KV and activation precision with array parameters and reports latency, perplexity and area Pareto points; P034 co-designs KV quantization with an NVM interface (3.1 to 3.6x lower read energy). | Compression-hardware co-design with area and energy is reported for fixed or co-searched accelerators (P021, P022, P031, P034). SRAM capacity and HBM bandwidth are not swept together with KV precision in any text read. |
 | No area- or energy-normalized evaluation (Gap 3) | P004, P005, P014, P031 and P033 model area, energy or both. | Area and energy are modeled in P004, P005, P014, P031 and P033. The gap is a normalized comparison across intervention classes (SRAM, HBM bandwidth, KV precision) on one scale. |
 | No context-regime design rules (Gap 4) | P032 derives closed-form arithmetic intensity versus context and batch, crossover context lengths (for Llama-3-70B, 13.4K tokens at batch 32 down to 1.7K at batch 256) and a three-regime structure for H100, B200 and MI300X, with design rules for choosing a KV-compression domain. P019 sweeps 2K to 16K context at batch 1. | Regime structure for weight versus KV traffic on existing GPUs exists (P032). No included paper maps which hardware intervention (SRAM capacity, HBM bandwidth, KV precision) is best per regime under area and energy cost. |
@@ -15,13 +15,13 @@ Each finding cites paper identifiers from `papers.csv`. A statement that no work
 
 ### G1. Joint closed-form evaluation of SRAM capacity, HBM bandwidth and KV precision or sparsity for decode
 
-Evidence: P035 sweeps on-chip capacity (FP16 only); P033 sweeps small SRAM buffers and frequency; P004 sweeps L2 capacity and technology; P005 varies memory technology with KV precision fixed; P031 co-searches KV precision with array parameters under a bandwidth constraint; P006, P007, P028 to P030 vary KV treatment without hardware parameters. None of the text read varies all three memory variables in one model.
+Evidence: P035 sweeps on-chip capacity (FP16 only); P036 sweeps L2 size for weight and KV prefetching in distributed serving and reports performance per cost; P033 sweeps small SRAM buffers and frequency; P004 sweeps L2 capacity and technology; P005 varies memory technology with KV precision fixed; P031 co-searches KV precision with array parameters under a bandwidth constraint; P006, P007, P028 to P030 vary KV treatment without hardware parameters. None of the text read varies all three memory variables in one model.
 
 Risk to novelty: Moderate to high. P031 (KV precision, area, latency) and P035 (on-chip capacity for long-context decode) each cover part of the space with simulators. The contribution must be stated as a closed-form, decode- and KV-focused model that places SRAM capacity, HBM bandwidth and KV precision on one scale, not as the first hierarchical or area-aware model.
 
 ### G2. Normalized comparison across intervention classes
 
-Evidence: Existing comparisons are within one class: cache capacity (P004, P035), memory technology (P005), precision with array parameters (P031), SRAM size and frequency (P033). A metric that compares an SRAM increment, an HBM-bandwidth increment and a KV-precision change on one scale of performance per area and per joule is not reported in the papers read.
+Evidence: Existing comparisons are within one class: cache capacity (P004, P035, P036), memory technology (P005), precision with array parameters (P031), SRAM size and frequency (P033). A metric that compares an SRAM increment, an HBM-bandwidth increment and a KV-precision change on one scale of performance per area and per joule is not reported in the papers read.
 
 ### G3. Hardware-intervention regime maps over context length and batch size
 
@@ -42,6 +42,6 @@ The negative statements in G1 to G3 are restricted to the logged queries and the
 ## Limitations of This Review
 
 - One reviewer; no independent screening.
-- Web-search retrieval, not database-specific queries; the site and venue terms in Q15 and Q16 were not applied by the tool, so ACM and IEEE coverage was not obtained.
-- Full text was read in part for P001 to P008, P011, P012, P014, P015, P018, P021 to P023 and P031 to P035; the remaining papers were assessed from abstracts and search summaries.
+- Web-search retrieval, not database-specific queries; the site and venue terms in Q15, Q16 and Q18 to Q20 were not applied by the tool, so ACM and IEEE coverage was not obtained.
+- Full text was read in part for P001 to P008, P011, P012, P014, P015, P018, P021 to P023 and P031 to P036; the remaining papers were assessed from abstracts and search summaries.
 - Several 2026 papers are preprints that have not been peer reviewed.

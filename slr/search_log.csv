@@ -17,3 +17,6 @@ date,source,query,filters,results_returned,records_added,notes
 2026-10-18,web search,dl.acm.org KV cache LLM decode accelerator memory hierarchy SRAM HBM ISCA OR MICRO OR HPCA OR ASPLOS,none (site and venue terms not applied by the tool),9,X10;X11;X12,Q15 extended mode; results were arXiv preprints
 2026-10-18,web search,ieeexplore.ieee.org long-context LLM inference KV cache on-chip memory accelerator design space exploration,none (site term not applied by the tool),9,P031;P035,Q16 extended mode; results were arXiv preprints
 2026-10-18,web search,H2O heavy-hitter oracle Zhang NeurIPS 2023 authors; ShadowKV Sun authors ICML 2025,none,18,,Q17 metadata confirmation
+2026-10-18,web search,ISCA 2025 LLM inference long-context KV cache memory system architecture paper,none (venue term not applied),9,none,Q18
+2026-10-18,web search,MICRO 2025 OR HPCA 2026 LLM decode attention accelerator HBM bandwidth SRAM KV cache quantization,none (venue term not applied),9,C01;C02;C03,Q19
+2026-10-18,web search,ASPLOS OR DAC OR ICCAD 2025 2026 KV cache memory hierarchy LLM accelerator design space exploration area energy,none (venue term not applied),10,P036;C04,Q20

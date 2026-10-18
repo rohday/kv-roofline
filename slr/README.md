@@ -7,8 +7,8 @@ Informal systematic literature review for [`kv_roofline_project_brief.md`](../kv
 | File | Description |
 |---|---|
 | `protocol.md` | Research questions, sources, criteria, procedure, dated amendments |
-| `search_log.csv` | The 17 web queries and 1 citation-chaining pass that were run |
-| `papers.csv` | 47 records: 35 included (P001 to P035), 12 excluded (X01 to X12) with reasons |
+| `search_log.csv` | The 20 web queries and 1 citation-chaining pass that were run |
+| `papers.csv` | 52 records: 36 included (P001 to P036), 12 excluded (X01 to X12), 4 pending (C01 to C04) |
 | `extraction_matrix.csv` | Methods, hardware, workloads, metrics, findings and limitations for the included papers |
 | `taxonomy.md` | Taxonomy of existing approaches |
 | `gap_analysis.md` | Evidence-backed gaps and constraints for the modeling phase |

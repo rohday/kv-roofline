@@ -20,7 +20,7 @@ Simulators and search tools that expose hardware parameters.
 - Memory-technology synthesis: P005 (heterogeneous memory tiers and NPU parameters under area and power constraints).
 - Platform-level analytical tools: P015 (aggregate capacity and bandwidth).
 - Serving-level simulators: P016 (scheduling and throughput, no chip memory model).
-- On-chip capacity and SRAM sweeps: P033 (SRAM size and frequency), P035 (ultra-large M3D on-chip memory with packing-prefetch scheduling).
+- On-chip capacity and SRAM sweeps: P033 (SRAM size and frequency), P035 (ultra-large M3D on-chip memory with packing-prefetch scheduling), P036 (L2 size exploration with weight and KV prefetching).
 - Accelerator exploration and benchmarks: P025 (wafer-scale), P026 (cross-chip benchmark).
 
 ## C. KV-cache management
