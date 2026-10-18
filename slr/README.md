@@ -7,8 +7,8 @@ Informal systematic literature review for [`kv_roofline_project_brief.md`](../kv
 | File | Description |
 |---|---|
 | `protocol.md` | Research questions, sources, criteria, procedure, dated amendments |
-| `search_log.csv` | The 12 queries and 1 citation-chaining pass that were run |
-| `papers.csv` | 39 records: 30 included (P001 to P030), 9 excluded (X01 to X09) with reasons |
+| `search_log.csv` | The 17 web queries and 1 citation-chaining pass that were run |
+| `papers.csv` | 47 records: 35 included (P001 to P035), 12 excluded (X01 to X12) with reasons |
 | `extraction_matrix.csv` | Methods, hardware, workloads, metrics, findings and limitations for the included papers |
 | `taxonomy.md` | Taxonomy of existing approaches |
 | `gap_analysis.md` | Evidence-backed gaps and constraints for the modeling phase |
@@ -20,4 +20,4 @@ Informal systematic literature review for [`kv_roofline_project_brief.md`](../kv
 
 - Records are plain text (CSV, Markdown, BibTeX, LaTeX).
 - Each paper has one identifier (`P###`; excluded records `X##`) used in all files.
-- The `evidence_level` column of `papers.csv` states whether a paper was read in part of its full text or assessed from its abstract only. Only the seed papers were read in part of the full text.
+- The `evidence_level` column of `papers.csv` states whether a paper was read in part of its full text or assessed from its abstract only. Seed papers and the closest later papers (listed in `protocol.md`) were read in part of the full text.

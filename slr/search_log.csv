@@ -12,3 +12,8 @@ date,source,query,filters,results_returned,records_added,notes
 2026-10-18,web search,processing-in-memory attention decode KV cache AttAcc OR NeuPIMs OR PIM long context,none,9,P024,Q11
 2026-10-18,web search,AI and memory wall decode HBM bandwidth scaling Gholami LLM inference hardware,none,9,P017,Q12
 2026-10-18,citation chaining (P004 related work),backward chaining from P004 Section 2.3,none,5,P014;P015;P016,"LLMCompass, GenZ and Vidur confirmed; Calculon, LLMServingSim 2.0 and DynamoLLM named but not retrieved"
+2026-10-18,web search,SRAM capacity KV cache quantization decode roofline analytical model area energy design space,none,9,P033;P034,Q13 targeted at G1 and G2
+2026-10-18,web search,context length crossover weights vs KV cache traffic decode memory bandwidth vs capacity accelerator design guidelines,none,10,P032,Q14 targeted at G3
+2026-10-18,web search,dl.acm.org KV cache LLM decode accelerator memory hierarchy SRAM HBM ISCA OR MICRO OR HPCA OR ASPLOS,none (site and venue terms not applied by the tool),9,X10;X11;X12,Q15 extended mode; results were arXiv preprints
+2026-10-18,web search,ieeexplore.ieee.org long-context LLM inference KV cache on-chip memory accelerator design space exploration,none (site term not applied by the tool),9,P031;P035,Q16 extended mode; results were arXiv preprints
+2026-10-18,web search,H2O heavy-hitter oracle Zhang NeurIPS 2023 authors; ShadowKV Sun authors ICML 2025,none,18,,Q17 metadata confirmation

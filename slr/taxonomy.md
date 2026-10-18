@@ -9,6 +9,7 @@ Closed-form or semi-analytical models that bound decode time by compute and memo
 - Roofline frameworks for LLM inference: P001 (layer-wise roofline), P020 (edge roofline benchmark), P018 (roofline-based evaluator).
 - Saturation and throughput models: P002 (constant attention arithmetic intensity, DRAM saturation).
 - Cluster-level and economic models: P003 (cost per token versus serial speed), P009 (partitioning model for TPU slices).
+- Closed-form decode regime analysis: P032 (arithmetic intensity versus context and batch, crossover context lengths, compression-domain rules).
 - Trend and empirical validation: P017 (bandwidth scaling gap), P019 (measured batch-1 decode versus analytic floor).
 
 ## B. Hardware evaluation frameworks and memory design-space exploration
@@ -19,6 +20,7 @@ Simulators and search tools that expose hardware parameters.
 - Memory-technology synthesis: P005 (heterogeneous memory tiers and NPU parameters under area and power constraints).
 - Platform-level analytical tools: P015 (aggregate capacity and bandwidth).
 - Serving-level simulators: P016 (scheduling and throughput, no chip memory model).
+- On-chip capacity and SRAM sweeps: P033 (SRAM size and frequency), P035 (ultra-large M3D on-chip memory with packing-prefetch scheduling).
 - Accelerator exploration and benchmarks: P025 (wafer-scale), P026 (cross-chip benchmark).
 
 ## C. KV-cache management
@@ -36,6 +38,8 @@ Dedicated hardware with a compression algorithm and reported area or energy.
 
 - Compression accelerators: P021 (two-stage importance compression, about 8% area), P022 (pruning plus quantization on CIM).
 - Processing-in-memory: P024.
+- Precision and hardware co-search: P031 (KV and activation precision with array parameters under area and latency objectives).
+- Memory-interface co-design: P034 (KV quantization for dense on-chip NVM).
 
 ## E. Decode kernels
 
