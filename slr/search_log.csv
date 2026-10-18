@@ -1,1 +1,14 @@
-date,source,query,filters,results,screened,included,notes
+date,source,query,filters,results_returned,records_added,notes
+2026-10-18,web search,roofline model LLM inference decode analytical,none,9,P018;P019;P020,Q1
+2026-10-18,web search,KV cache memory bandwidth bottleneck long context decode accelerator,none,10,P021;P023;P027,Q2
+2026-10-18,web search,KV cache eviction sparsity offloading long context H2O StreamingLLM FlexGen,none,10,P011;P012;P013,Q3
+2026-10-18,web search,on-chip SRAM capacity LLM inference accelerator design space exploration memory hierarchy,none,10,P025;P026,Q4
+2026-10-18,web search,LLM inference simulator analytical performance energy area accelerator (LLMCompass OR Vidur OR GenZ),none,9,P016,Q5
+2026-10-18,web search,KV cache quantization hardware accelerator co-design arXiv,none,9,P022;P028;P029;P030,Q6
+2026-10-18,web search,LLMCompass hardware evaluation framework large language model inference area cost,none,9,P014,Q7
+2026-10-18,web search,GenZ analytical tool LLM inference platform requirements hardware co-design,none,9,P015,Q8
+2026-10-18,web search,Efficiently Scaling Transformer Inference Pope KV cache multiquery partitioning,none,9,P009,Q9
+2026-10-18,web search,Efficient Memory Management for LLM Serving with PagedAttention vLLM,none,9,P010,Q10
+2026-10-18,web search,processing-in-memory attention decode KV cache AttAcc OR NeuPIMs OR PIM long context,none,9,P024,Q11
+2026-10-18,web search,AI and memory wall decode HBM bandwidth scaling Gholami LLM inference hardware,none,9,P017,Q12
+2026-10-18,citation chaining (P004 related work),backward chaining from P004 Section 2.3,none,5,P014;P015;P016,"LLMCompass, GenZ and Vidur confirmed; Calculon, LLMServingSim 2.0 and DynamoLLM named but not retrieved"

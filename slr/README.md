@@ -1,24 +1,23 @@
 # Phase 1: Literature Review
 
-Informal systematic literature review for [`kv_roofline_project_brief.md`](../kv_roofline_project_brief.md). The protocol is in [`protocol.md`](protocol.md).
+Informal systematic literature review for [`kv_roofline_project_brief.md`](../kv_roofline_project_brief.md). Searches were run on 2026-10-18; the method and its deviations from a full systematic review are recorded in [`protocol.md`](protocol.md).
 
 ## Contents
 
-| File | Description | Status |
-|---|---|---|
-| `protocol.md` | Research questions, sources, search strings, criteria, procedure | Drafted |
-| `search_log.csv` | One row per executed query | Empty |
-| `papers.csv` | Paper database and screening decisions | 8 seed papers |
-| `extraction_matrix.csv` | Methods, hardware, workloads, metrics, findings, limitations | 8 seed papers (from abstracts and introductions; to be verified) |
-| `taxonomy.md` | Taxonomy of existing approaches | Planned |
-| `gap_analysis.md` | Evidence-backed research gaps | Planned |
-| `references.bib` | Bibliography | Planned |
-| `gap_analysis_draft.md` | Preliminary gap analysis and roadmap (not evidence-backed; input to `gap_analysis.md`) | Draft |
-| `papers/` | PDFs, named `<firstauthor><year>_<topic>.pdf` | 8 files |
+| File | Description |
+|---|---|
+| `protocol.md` | Research questions, sources, criteria, procedure, dated amendments |
+| `search_log.csv` | The 12 queries and 1 citation-chaining pass that were run |
+| `papers.csv` | 39 records: 30 included (P001 to P030), 9 excluded (X01 to X09) with reasons |
+| `extraction_matrix.csv` | Methods, hardware, workloads, metrics, findings and limitations for the included papers |
+| `taxonomy.md` | Taxonomy of existing approaches |
+| `gap_analysis.md` | Evidence-backed gaps and constraints for the modeling phase |
+| `references.bib` | Bibliography of the included papers |
+| `report/` | Single-document submission (`main.tex`, `main.pdf`) |
+| `papers/` | PDFs of the 8 seed papers |
 
 ## Conventions
 
-- Records are plain text (CSV, Markdown, BibTeX).
-- Each paper has one identifier (`P###`) in `papers.csv`, used in all other files.
-- Every query is logged in `search_log.csv` when it is run.
-- Work is done on `slr/` branches and merged to `main` by pull request.
+- Records are plain text (CSV, Markdown, BibTeX, LaTeX).
+- Each paper has one identifier (`P###`; excluded records `X##`) used in all files.
+- The `evidence_level` column of `papers.csv` states whether a paper was read in part of its full text or assessed from its abstract only. Only the seed papers were read in part of the full text.

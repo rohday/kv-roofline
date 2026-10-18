@@ -55,3 +55,5 @@ Run each string on arXiv and Google Scholar and record it in `search_log.csv`.
 Changes to this protocol are recorded below with a date.
 
 - None.
+- 2026-10-18: Searches were run through a general web search tool and direct page fetches, not through separate database interfaces (arXiv, Google Scholar, ACM, IEEE). Queries were compound versions of the planned strings and are logged verbatim in `search_log.csv`. Full texts were read selectively for the seed papers (P001 to P008); other papers were assessed from abstracts and search summaries, as recorded in the `evidence_level` column of `papers.csv`. First authors and venues for P011 and P012 are from prior knowledge and were not confirmed.
+- 2026-10-18: Independent dual screening was dropped; screening was performed by one reviewer and recorded in `papers.csv`.
