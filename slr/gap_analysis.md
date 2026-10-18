@@ -1,6 +1,6 @@
 # Research-Gap Analysis
 
-Each finding cites paper identifiers from `papers.csv`. A statement that no work does X is limited to the 20 logged web queries, 1 chaining pass and the 36 included papers, and is marked as such. This version supersedes the earlier one after targeted queries Q13 to Q17 and full-text reading of the closest papers (P031 to P036, P018, P021).
+Each finding cites paper identifiers from `papers.csv`. A statement that no work does X is limited to the 20 logged web queries, 1 chaining pass and the 39 included papers, and is marked as such. This version supersedes the earlier one after targeted queries Q13 to Q17 and full-text reading of the closest papers (P031 to P036, P018, P021).
 
 ## Findings That Revise the Preliminary Gap Analysis
 
@@ -43,5 +43,5 @@ The negative statements in G1 to G3 are restricted to the logged queries and the
 
 - One reviewer; no independent screening.
 - Web-search retrieval, not database-specific queries; the site and venue terms in Q15, Q16 and Q18 to Q20 were not applied by the tool, so ACM and IEEE coverage was not obtained.
-- Full text was read in part for P001 to P008, P011, P012, P014, P015, P018, P021 to P023 and P031 to P036; the remaining papers were assessed from abstracts and search summaries.
+- Full text was read in part for P001 to P008, P011, P012, P014, P015, P018, P021 to P023 and P031 to P036 (published versions for P014, P021 and P022); P037 to P039 were assessed from abstracts; the remaining papers were assessed from abstracts and search summaries.
 - Several 2026 papers are preprints that have not been peer reviewed.

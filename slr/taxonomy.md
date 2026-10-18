@@ -38,6 +38,7 @@ Dedicated hardware with a compression algorithm and reported area or energy.
 
 - Compression accelerators: P021 (two-stage importance compression, about 8% area), P022 (pruning plus quantization on CIM).
 - Processing-in-memory: P024.
+- Edge and long-context decode accelerators: P037 (FPGA, 4-bit KV cache), P038 (sparsity-aware accelerator with performance model).
 - Precision and hardware co-search: P031 (KV and activation precision with array parameters under area and latency objectives).
 - Memory-interface co-design: P034 (KV quantization for dense on-chip NVM).
 
@@ -47,7 +48,7 @@ Dedicated hardware with a compression algorithm and reported area or energy.
 
 ## F. Surveys
 
-- P027 (accelerator survey).
+- P027 (accelerator survey), P039 (KV-cache management survey by memory hierarchy).
 
 ## Axes used for comparison
 
