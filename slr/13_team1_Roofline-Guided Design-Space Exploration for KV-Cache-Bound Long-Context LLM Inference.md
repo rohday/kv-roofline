@@ -9,7 +9,7 @@ Team 1, Problem Statement 13. October 2026.
 
 ## Abstract
 
-This review surveys prior work relevant to a roofline-guided design-space exploration of memory-system interventions for long-context LLM decoding: on-chip SRAM capacity, HBM bandwidth, and KV-cache compression. It covers 39 papers and organizes them into analytical models, hardware evaluation frameworks, KV-cache management methods, KV-aware accelerators, and decode kernels. Hierarchical memory models, area and energy models, a co-design flow that searches KV precision against area and latency, and closed-form crossover analysis of weight and KV traffic each exist in the literature. No reviewed paper places SRAM capacity, HBM bandwidth, and KV precision or sparsity on one scale of performance per area and energy, or identifies the best hardware intervention per context-length and batch-size regime. The review states the resulting novelty risk, derives constraints for the modeling phase, and outlines the proposed approach.
+This review surveys prior work relevant to a roofline-guided design-space exploration of memory-system interventions for long-context LLM decoding: on-chip SRAM capacity, HBM bandwidth, and KV-cache compression. It covers 39 papers and organizes them into analytical models, hardware evaluation frameworks, KV-cache management methods, and KV-aware accelerators and decode kernels. Hierarchical memory models, area and energy models, a co-design flow that searches KV precision against area and latency, and analytical crossover analysis of weight and KV traffic each exist in the literature. No reviewed paper places SRAM capacity, HBM bandwidth, and KV precision or sparsity on one scale of performance per area and energy, or identifies the best hardware intervention per context-length and batch-size regime. The review states the resulting novelty risk, derives constraints for the modeling phase, and outlines the proposed approach.
 
 ## 1. Introduction
 
@@ -25,10 +25,10 @@ A paper is included if it addresses decoding, the KV cache, or the memory system
 
 ## 3. Existing Approaches
 
-The reviewed work falls into five groups, summarized in the taxonomy below and discussed in Sections 3.1 to 3.4.
+The reviewed work falls into four groups, shown in the overview below and discussed in Sections 3.1 to 3.4.
 
 ```
-Taxonomy of existing approaches
+Overview of the reviewed work
 |-- Analytical and roofline models (3.1)
 |   |-- Roofline frameworks: LLM-Viewer, RooflineBench, RoofLang
 |   |-- Saturation and traffic models: SLIM, Singh, Pope et al., Erdil
@@ -51,7 +51,7 @@ Taxonomy of existing approaches
 
 LLM-Viewer (Yuan et al., 2024) gives a layer-wise roofline analysis of LLM inference, with an A6000 GPU as the worked example. SLIM (Recasens et al., 2026) combines profiling with a semi-analytical model and reports that the arithmetic intensity of decode attention is nearly constant as context grows, which drives DRAM-bandwidth saturation and the throughput plateau. Pope et al. (2023) model partitioning on TPU v4 slices and show that KV traffic can dominate at large batch or long context, with multiquery attention permitting up to 32 times longer contexts. Erdil (2025) derives cost-per-token against serial-speed Pareto frontiers at cluster scale, assuming short contexts in its simplest cases. Gholami et al. (2024) report that peak server FLOPS grew 3.0 times per two years against 1.6 times for DRAM bandwidth. RooflineBench (Bi et al., 2026) and RoofLang (Yang et al., 2026) apply roofline evaluation to edge models and to architecture search, respectively; RoofLang includes per-model KV precision (FP8, FP4) at 64K context and no area or energy model.
 
-Singh (2026) derives closed-form decode arithmetic intensity against context and batch for H100, B200, and MI300X, and the context length at which KV traffic overtakes weight traffic. For Llama-3-70B the crossover falls from 13.4K tokens at batch 32 to 1.7K at batch 256; below it, KV compression gives negligible end-to-end speedup. The paper offers rules for choosing a compression domain. It evaluates existing GPUs and does not include on-chip SRAM capacity, area, or energy.
+Singh (2026) derives analytical decode arithmetic intensity against context and batch for H100, B200, and MI300X, and the context length at which KV traffic overtakes weight traffic. For Llama-3-70B the crossover falls from 13.4K tokens at batch 32 to 1.7K at batch 256; below it, KV compression gives negligible end-to-end speedup. The paper offers rules for choosing a compression domain. It evaluates existing GPUs and does not include on-chip SRAM capacity, area, or energy.
 
 Chen (2026) compares measured batch-1 decode on four GPUs with an analytic bandwidth floor. At 2048-token context a 7B model reaches about 81% of the floor on an L4 but about 27% on an H100, attributed to launch overhead. Idealized roofline predictions therefore overestimate achievable speed where bandwidth is high.
 
@@ -81,7 +81,7 @@ HiKV (Fang et al., 2026) pairs two-stage KV compression with an accelerator (TSM
 |---|---|---|---|---|---|
 | LLM-Viewer (Yuan et al., 2024) | Single-tier roofline | None | Analysis only | None | Llama-2-7B layers |
 | SLIM (Recasens et al., 2026) | Single-tier bandwidth | None | Context varied | None | OPT, Llama-2 serving |
-| KV memory wall (Singh, 2026) | Closed-form HBM roofline | None (three GPUs compared) | Compression domains compared | Arithmetic intensity, speedup bounds | Llama-3 family, up to 128K |
+| KV memory wall (Singh, 2026) | Analytical HBM roofline | None (three GPUs compared) | Compression domains compared | Arithmetic intensity, speedup bounds | Llama-3 family, up to 128K |
 | LLMCompass (Zhang et al., 2024) | Hierarchical traffic | Compute, memory type | Not specific | Area, cost | GPT-3 175B on four A100 |
 | LLMET (Lee et al., 2026) | Cache-aware hierarchy | L2 capacity, technology | Model dtype only | Energy, area | Llama3.1-32B and 70B (FP16), Llama-3.2-1B (INT4) |
 | MemExplorer (Wu et al., 2026) | Tiered technologies | Memory tier, NPU parameters | Fixed MX-INT4 | Token/J, power, area | Llama-3.3-70B, Qwen3; agentic traces up to 90K |
@@ -96,17 +96,17 @@ HiKV (Fang et al., 2026) pairs two-stage KV compression with an accelerator (TSM
 
 ## 5. Research Gaps
 
-The comparison shows that four capabilities that might appear to be gaps are already covered. Hierarchical memory modeling exists in simulators (LLMET, MemExplorer, LLMCompass, the packing-prefetch study, PRESERVE). Area and energy models exist (LLMET, MemExplorer, LLMCompass, PLENA, Atmer et al.). Joint search of KV precision against area and latency exists (PLENA). Closed-form crossover context lengths and regime structure for weight versus KV traffic exist for current GPUs (Singh, 2026). Flat single-tier roofline treatment holds only for the closed-form works.
+The comparison shows that four capabilities that might appear to be gaps are already covered. Hierarchical memory modeling exists in simulators (LLMET, MemExplorer, LLMCompass, the packing-prefetch study, PRESERVE). Area and energy models exist (LLMET, MemExplorer, LLMCompass, PLENA, Atmer et al.). Joint search of KV precision against area and latency exists (PLENA). Analytical crossover context lengths and regime structure for weight versus KV traffic exist for current GPUs (Singh, 2026). Flat single-tier roofline treatment holds only for the analytical works.
 
 Three gaps remain.
 
-**G1: Joint closed-form evaluation of the three interventions.** No reviewed paper varies SRAM capacity, HBM bandwidth, and KV precision or sparsity within one model. Existing work varies on-chip capacity at fixed precision (Lee et al., 2025; Yüzügüler et al., 2025), precision with array parameters (Wu et al., 2025), memory technology at fixed precision (Wu et al., 2026), or KV treatment without hardware parameters. In particular, whether low-bit KV quantization reduces the value of large on-chip SRAM, and at what context length dequantization overhead becomes limiting, is not answered in a single model.
+**G1: Joint analytical evaluation of the three interventions.** No reviewed paper varies SRAM capacity, HBM bandwidth, and KV precision or sparsity within one model. Existing work varies on-chip capacity at fixed precision (Lee et al., 2025; Yüzügüler et al., 2025), precision with array parameters (Wu et al., 2025), memory technology at fixed precision (Wu et al., 2026), or KV treatment without hardware parameters. In particular, whether low-bit KV quantization reduces the value of large on-chip SRAM, and at what context length dequantization overhead becomes limiting, is not answered in a single model.
 
 **G2: Normalized comparison across intervention classes.** Comparisons are within one class. A metric that places an SRAM increment, an HBM-bandwidth increment, and a KV-precision change on one scale of performance per area and per joule is not reported.
 
 **G3: Hardware-intervention regime maps.** Singh (2026) maps traffic regimes and selects among software compression domains on fixed GPUs. No reviewed paper gives the best hardware intervention per context-length and batch-size regime under area and energy cost.
 
-These statements hold for the papers examined here. The novelty risk is moderate to high, since PLENA, the packing-prefetch study, and Singh (2026) each cover part of the space. The contribution should be stated as a closed-form, decode- and KV-focused model that compares the three memory interventions on one scale and derives per-regime recommendations, not as the first hierarchical, area-aware, or regime-based model.
+These statements hold for the papers examined here. The novelty risk is moderate to high, since PLENA, the packing-prefetch study, and Singh (2026) each cover part of the space. The contribution should be stated as a analytical, decode- and KV-focused model that compares the three memory interventions on one scale and derives per-regime recommendations, not as the first hierarchical, area-aware, or regime-based model.
 
 ## 6. Implications for the Modeling Phase
 
@@ -115,7 +115,7 @@ These statements hold for the papers examined here. The novelty risk is moderate
 3. **A capacity feasibility check is needed.** A 128K-token Llama-3-70B sequence needs about 40 GiB of KV cache in BF16 (Li et al., 2026; Singh, 2026), which exceeds on-chip capacity by orders of magnitude.
 4. **Prefill results do not transfer to decode.** The 44% and 24% energy savings in LLMET are prefill figures.
 5. **Footprint limits on-chip benefit.** Decode speedups from large on-chip memories (Lee et al., 2025) depend on per-request KV footprint and precision.
-6. **A closed-form cross-check exists.** The model should reproduce the crossover context lengths of Singh (2026) in its HBM-only limit before the SRAM tier is added.
+6. **A analytical cross-check exists.** The model should reproduce the crossover context lengths of Singh (2026) in its HBM-only limit before the SRAM tier is added.
 7. **Cost parameters need sources.** Calibrated sources include the device models of LLMET, the technology parameters of MemExplorer, and the OpenRAM-based SRAM energy modeling of Atmer et al. (2025).
 
 ## 7. Proposed Approach
@@ -124,22 +124,13 @@ These statements hold for the papers examined here. The novelty risk is moderate
 
 $$T = \max\left(\frac{\text{FLOPs}}{P_{\max}},\ \frac{\alpha M_{KV}}{BW_{\text{SRAM}}} + \frac{M_w + (1-\alpha)M_{KV}}{BW_{\text{HBM}}}\right),\qquad \alpha = \min\left(1, \frac{C_{\text{SRAM}}}{S_{KV}}\right),$$
 
-with $\alpha$ computed from footprint and treating KV accesses as uniform over the cache, the SRAM capacity available to the KV cache net of activations and resident weights, an alternative bound with concurrent tiers reported alongside the serialized one, an efficiency factor calibrated to measured data, and a capacity feasibility check.
+The model computes $\alpha$ from footprint and not from traffic, treats KV accesses as uniform over the cache, and counts only the SRAM left for the KV cache after activations and resident weights. A bound with concurrent tiers is reported alongside the serialized one, together with an efficiency factor calibrated to measured data and a capacity feasibility check. Dense weights are assumed; mixture-of-experts models would need activated-parameter traffic.
 
-**Cost model.** Area and energy are assigned to SRAM capacity, HBM interface and transfers, compute, and dequantization at reduced KV precision. Candidate values are about 0.20 mm² per MB of SRAM, about 12 mm² per HBM3 stack, and per-byte energies of about 15 pJ (SRAM) and 65 pJ (HBM). These are assumed values to be replaced or bounded with the sources in Section 6, and results will be reported with their sensitivity. The primary metric is throughput per unit of area and power, with a marginal-efficiency form (change in performance per change in area and energy) for comparing single interventions.
-
-The formulation assumes dense weights; mixture-of-experts models would require activated-parameter traffic.
+**Cost model.** Area and energy are assigned to SRAM capacity, the HBM interface and transfers, compute, and dequantization at reduced KV precision, using sourced parameters (Section 6) and reporting sensitivity to them. The primary metric is throughput per unit of area and power.
 
 **Design space.** Context 2K to 256K tokens; batch 1, 4, 16, 64; KV precision 16, 8, 4, 2 bits with optional sparsity; SRAM 32 MB to 1 GB; HBM bandwidth 1.5 to 6.0 TB/s. Regime boundaries will be derived from the model and not assumed.
 
-**Plan.**
-
-| Phase | Content | Deliverable |
-|---|---|---|
-| 1 | Workload and system specification: model configurations, ranges, KV formats, baseline accelerator, scope of each metric, sourced cost parameters | Specification |
-| 2 | Decode and two-level roofline module with unit tests; cost module | Parameterized model |
-| 3 | Sweep engine with Pareto-front extraction; roofline, intensity, Pareto, and crossover plots | Results and recommended configuration for two to three context regimes |
-| 4 | Validation against published measurements (Recasens et al., 2026; Hong et al., 2024; Chen, 2026) and Singh (2026); sensitivity analysis | Validated model and final report |
+**Plan.** The work proceeds in four steps: specify the workloads and the baseline accelerator; implement the model and the cost module; sweep the design space, extract Pareto fronts, and derive recommendations for two to three context regimes; and validate against published measurements (Recasens et al., 2026; Hong et al., 2024; Chen, 2026) and the crossover lengths of Singh (2026).
 
 ## 8. Limitations
 
