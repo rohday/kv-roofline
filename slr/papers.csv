@@ -1,0 +1,9 @@
+id,citation_key,title,authors,year,venue,identifier,category,source,decision,pdf
+P001,yuan2024llmviewer,LLM Inference Unveiled: Survey and Roofline Model Insights,Zhihang Yuan; Yuzhang Shang; et al.,2024,arXiv preprint,arXiv:2402.16363,A: roofline and serving models,seed,include,papers/yuan2024_llm_viewer.pdf
+P002,recasens2026slim,SLIM: Saturation-Aware Lightweight Performance Modeling for LLM Serving,Pol G. Recasens; Ferran Agullo; et al.,2026,arXiv preprint,arXiv:2607.29575,A: roofline and serving models,seed,include,papers/recasens2026_slim.pdf
+P003,erdil2025inference,Inference Economics of Language Models,Ege Erdil,2025,arXiv preprint,arXiv:2506.04645,A: roofline and serving models,seed,include,papers/erdil2025_inference_economics.pdf
+P004,lee2026llmet,LLMET: Enabling Cross-Layer Evaluation of Emerging M3D Memories for Energy-Efficient LLM Serving,Ming-Yen Lee; Hanchen Yang; et al.,2026,arXiv preprint,arXiv:2607.26491,B: hardware memory and DSE,seed,include,papers/lee2026_llmet.pdf
+P005,wu2026memexplorer,MemExplorer: Navigating the Heterogeneous Memory Design Space for Agentic Inference NPUs,Haoran Wu; Zeyu Cao; et al.,2026,arXiv preprint,,B: hardware memory and DSE,seed,include,papers/wu2026_memexplorer.pdf
+P006,liu2024kivi,KIVI: A Tuning-Free Asymmetric 2bit Quantization for KV Cache,Zirui Liu; Jiayi Yuan; et al.,2024,ICML,arXiv:2402.02750,C: KV-cache and kernel optimization,seed,include,papers/liu2024_kivi.pdf
+P007,tang2024quest,Quest: Query-Aware Sparsity for Efficient Long-Context LLM Inference,Jiaming Tang; Yilong Zhao; et al.,2024,ICML,arXiv:2406.10774,C: KV-cache and kernel optimization,seed,include,papers/tang2024_quest.pdf
+P008,hong2024flashdecoding,FlashDecoding++: Faster Large Language Model Inference on GPUs,Ke Hong; Guohao Dai; et al.,2024,MLSys,arXiv:2311.01282,C: KV-cache and kernel optimization,seed,include,papers/hong2024_flashdecoding.pdf
