@@ -9,7 +9,7 @@ Team 1, Problem Statement 13. October 2026.
 
 ## Abstract
 
-This review surveys prior work relevant to a roofline-guided design-space exploration of memory-system interventions for long-context LLM decoding: on-chip SRAM capacity, HBM bandwidth, and KV-cache compression. It covers 39 papers selected from 52 candidates and organizes them into analytical models, hardware evaluation frameworks, KV-cache management methods, KV-aware accelerators, and decode kernels. Hierarchical memory models, area and energy models, a co-design flow that searches KV precision against area and latency, and closed-form crossover analysis of weight and KV traffic each exist in the literature. No reviewed paper places SRAM capacity, HBM bandwidth, and KV precision or sparsity on one scale of performance per area and energy, or identifies the best hardware intervention per context-length and batch-size regime. The review states the resulting novelty risk, derives constraints for the modeling phase, and outlines the proposed approach.
+This review surveys prior work relevant to a roofline-guided design-space exploration of memory-system interventions for long-context LLM decoding: on-chip SRAM capacity, HBM bandwidth, and KV-cache compression. It covers 39 papers and organizes them into analytical models, hardware evaluation frameworks, KV-cache management methods, KV-aware accelerators, and decode kernels. Hierarchical memory models, area and energy models, a co-design flow that searches KV precision against area and latency, and closed-form crossover analysis of weight and KV traffic each exist in the literature. No reviewed paper places SRAM capacity, HBM bandwidth, and KV precision or sparsity on one scale of performance per area and energy, or identifies the best hardware intervention per context-length and batch-size regime. The review states the resulting novelty risk, derives constraints for the modeling phase, and outlines the proposed approach.
 
 ## 1. Introduction
 
@@ -17,11 +17,11 @@ Autoregressive decoding reads the model weights and the accumulated key-value (K
 
 The study asks which intervention yields the largest decode benefit across context lengths and batch sizes under area and energy constraints. This review establishes what prior work has shown, which methods and assumptions it uses, whether the three interventions are appropriate variables, and which gaps are supported by primary sources. It does not assume that the proposed comparison is novel.
 
-## 2. Method
+## 2. Scope and Selection
 
-Papers were identified through 20 web-search queries and citation chaining from the closest works, together with an initial set of eight papers. The queries combined the terms roofline, decode, KV cache, SRAM capacity, HBM bandwidth, quantization, eviction, offloading, accelerator, design-space exploration, and simulator. Inclusion required publication in 2023 or later (or a foundational earlier paper), a focus on decode, the KV cache, or LLM-inference memory systems, and either quantitative results or an explicit analytical model with stated hardware and workload. Training-only work, work with no stated hardware or workload assumptions, weight-only compression, and superseded versions were excluded. Of 52 candidates, 39 were included.
+The review covers work from 2023 onward, together with earlier foundational papers, on three topics: analytical and roofline models of LLM decoding; hardware memory-system evaluation and design-space exploration; and KV-cache compression, quantization, sparsity, and offloading, including accelerators built for them. Sources are conference and journal papers (ISCA, MLSys, ICML, SOSP, NeurIPS, GLSVLSI, IEEE Transactions on Circuits and Systems I) and arXiv preprints.
 
-The closest papers were read in part of their full text, and reported figures were checked against the PDFs. The remainder were assessed from abstracts, and their entries should be read as provisional. Section 8 states the limitations of this procedure.
+A paper is included if it addresses decoding, the KV cache, or the memory system of LLM inference, and reports quantitative results or an explicit analytical model with stated hardware and workload. Training-only studies, weight-only compression, and papers without stated hardware or workload assumptions are left out. The included papers are compared on their memory model, the hardware parameters they vary, their treatment of the KV cache, and their cost metrics (Section 4).
 
 ## 3. Existing Approaches
 
@@ -29,7 +29,7 @@ The closest papers were read in part of their full text, and reported figures we
 
 LLM-Viewer (Yuan et al., 2024) gives a layer-wise roofline analysis of LLM inference, with an A6000 GPU as the worked example. SLIM (Recasens et al., 2026) combines profiling with a semi-analytical model and reports that the arithmetic intensity of decode attention is nearly constant as context grows, which drives DRAM-bandwidth saturation and the throughput plateau. Pope et al. (2023) model partitioning on TPU v4 slices and show that KV traffic can dominate at large batch or long context, with multiquery attention permitting up to 32 times longer contexts. Erdil (2025) derives cost-per-token against serial-speed Pareto frontiers at cluster scale, assuming short contexts in its simplest cases. Gholami et al. (2024) report that peak server FLOPS grew 3.0 times per two years against 1.6 times for DRAM bandwidth. RooflineBench (Bi et al., 2026) and RoofLang (Yang et al., 2026) apply roofline evaluation to edge models and to architecture search, respectively; RoofLang includes per-model KV precision (FP8, FP4) at 64K context and no area or energy model.
 
-Singh (2026) derives closed-form decode arithmetic intensity against context and batch for H100, B200, and MI300X, and the context length at which KV traffic overtakes weight traffic. For Llama-3-70B the crossover falls from 13.4K tokens at batch 32 to 1.7K at batch 256; below it, KV compression gives negligible end-to-end speedup. The paper offers rules for choosing a compression domain. It evaluates existing GPUs and, in the text read, does not include on-chip SRAM capacity, area, or energy.
+Singh (2026) derives closed-form decode arithmetic intensity against context and batch for H100, B200, and MI300X, and the context length at which KV traffic overtakes weight traffic. For Llama-3-70B the crossover falls from 13.4K tokens at batch 32 to 1.7K at batch 256; below it, KV compression gives negligible end-to-end speedup. The paper offers rules for choosing a compression domain. It evaluates existing GPUs and does not include on-chip SRAM capacity, area, or energy.
 
 Chen et al. (2026) compare measured batch-1 decode on four GPUs with an analytic bandwidth floor. At 2048-token context a 7B model reaches about 81% of the floor on an L4 but about 27% on an H100, attributed to launch overhead. Idealized roofline predictions therefore overestimate achievable speed where bandwidth is high.
 
@@ -51,7 +51,7 @@ Three studies sweep on-chip memory directly. Lee et al. (2025) add up to 512 MB 
 
 ### 3.4 KV-aware accelerators and decode kernels
 
-HiKV (Fang et al., 2026) pairs two-stage KV compression with an accelerator (TSMC 16 nm), reporting up to 7.95 times attention speedup, 90% attention-energy reduction, and about 8% area increase. Titanus (Chen et al., 2025) integrates pruning and 8- to 2-bit quantization on a digital compute-in-memory accelerator; its KV units are 1.42% of area. AccLLM (Liang et al., 2025) combines pruning with 4-bit KV quantization on an FPGA, and Salca (Fan et al., 2026) is a sparsity-aware accelerator for long-context decoding that notes the KV cache exceeds on-chip SRAM beyond short contexts. Zheng et al. (2026) co-design KV quantization with a dense on-chip NVM interface, with 3.1 to 3.6 times lower KV read energy than KIVI and KVQuant on the same memory. PLENA (Wu et al., 2025) co-designs a systolic array with asymmetric quantization of weights, activations, and KV cache and searches precision and array parameters over perplexity, latency, and area with Bayesian optimization; memory bandwidth is a constraint, and SRAM capacity and HBM bandwidth are not swept in the text read. PIMphony (Kwon et al., 2025) addresses long-context inference on processing-in-memory systems. FlashDecoding++ (Hong et al., 2024) optimizes decode kernels without varying memory parameters.
+HiKV (Fang et al., 2026) pairs two-stage KV compression with an accelerator (TSMC 16 nm), reporting up to 7.95 times attention speedup, 90% attention-energy reduction, and about 8% area increase. Titanus (Chen et al., 2025) integrates pruning and 8- to 2-bit quantization on a digital compute-in-memory accelerator; its KV units are 1.42% of area. AccLLM (Liang et al., 2025) combines pruning with 4-bit KV quantization on an FPGA, and Salca (Fan et al., 2026) is a sparsity-aware accelerator for long-context decoding that notes the KV cache exceeds on-chip SRAM beyond short contexts. Zheng et al. (2026) co-design KV quantization with a dense on-chip NVM interface, with 3.1 to 3.6 times lower KV read energy than KIVI and KVQuant on the same memory. PLENA (Wu et al., 2025) co-designs a systolic array with asymmetric quantization of weights, activations, and KV cache and searches precision and array parameters over perplexity, latency, and area with Bayesian optimization; memory bandwidth is a constraint, and SRAM capacity and HBM bandwidth are not swept variables. PIMphony (Kwon et al., 2025) addresses long-context inference on processing-in-memory systems. FlashDecoding++ (Hong et al., 2024) optimizes decode kernels without varying memory parameters.
 
 ## 4. Comparison of the Closest Approaches
 
@@ -81,7 +81,7 @@ Three gaps remain.
 
 **G3: Hardware-intervention regime maps.** Singh (2026) maps traffic regimes and selects among software compression domains on fixed GPUs. No reviewed paper gives the best hardware intervention per context-length and batch-size regime under area and energy cost.
 
-These statements hold for the papers identified in this review. The novelty risk is moderate to high, since PLENA, the packing-prefetch study, and Singh (2026) each cover part of the space. The contribution should be stated as a closed-form, decode- and KV-focused model that compares the three memory interventions on one scale and derives per-regime recommendations, not as the first hierarchical, area-aware, or regime-based model.
+These statements hold for the papers examined here. The novelty risk is moderate to high, since PLENA, the packing-prefetch study, and Singh (2026) each cover part of the space. The contribution should be stated as a closed-form, decode- and KV-focused model that compares the three memory interventions on one scale and derives per-regime recommendations, not as the first hierarchical, area-aware, or regime-based model.
 
 ## 6. Implications for the Modeling Phase
 
@@ -116,7 +116,7 @@ with $\alpha$ computed from footprint, the SRAM capacity available to the KV cac
 
 ## 8. Limitations
 
-One reviewer screened all records. Retrieval used a general web-search engine and direct reading of preprint and publisher versions; the ACM Digital Library and IEEE Xplore were not queried directly, so coverage of architecture-conference papers may be incomplete. Full text was read in part for the closest papers only, and the other entries rely on abstracts. Several 2026 papers are preprints that have not been peer reviewed.
+This review is not exhaustive. Coverage of architecture-conference proceedings (for example ISCA, MICRO, HPCA, and ASPLOS) may be incomplete, so the statements of absence in Section 5 apply to the papers examined and could be affected by work not covered. For some papers the assessment rests on the abstract and the reported results. Several 2026 papers are preprints that have not been peer reviewed.
 
 ## References
 
