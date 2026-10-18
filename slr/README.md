@@ -13,7 +13,7 @@ Informal systematic literature review for [`kv_roofline_project_brief.md`](../kv
 | `taxonomy.md` | Taxonomy of existing approaches |
 | `gap_analysis.md` | Evidence-backed gaps and constraints for the modeling phase |
 | `references.bib` | Bibliography of the included papers |
-| `report/` | Single-document submission (`main.tex`, `main.pdf`) |
+| `13_team1_Roofline-Guided Design-Space Exploration for KV-Cache-Bound Long-Context LLM Inference.md` | Single-document submission (roll numbers pending) |
 | `papers/` | PDFs of the 8 seed papers |
 
 ## Conventions
