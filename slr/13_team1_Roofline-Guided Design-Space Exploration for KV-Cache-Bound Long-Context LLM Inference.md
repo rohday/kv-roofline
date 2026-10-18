@@ -2,8 +2,8 @@
 
 | Name | Roll number |
 |---|---|
-| Samyak Soni | [Roll number 1] |
-| Allu Joanna Preetika | [Roll number 2] |
+| Samyak Soni | 2024112004 |
+| Allu Joanna Preetika | 2024112008 |
 
 Team 1, Problem Statement 13. October 2026.
 
