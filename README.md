@@ -12,6 +12,8 @@ The model's inputs and metrics are specified in [`docs/baseline_spec.md`](docs/b
 - `kvroofline/core/kv_formats.py`: BF16, INT8, INT4, and KIVI-style INT2 KV formats, with group metadata and the full-precision residual window.
 - `kvroofline/core/sparsity.py`: Quest-style query-aware sparsity.
 - `kvroofline/core/analytical_decode.py`: per-step FLOPs, weight and KV traffic, KV footprint, arithmetic intensity, the single-tier roofline bound, and the KV-weight traffic crossover and HBM capacity limit of Singh (2026).
+- `kvroofline/core/hardware.py`: the H100-SXM validation configuration and the 192 GB baseline.
+- `kvroofline/core/hierarchical_roofline.py`: the two-tier SRAM and HBM bound (summed and overlapped), the SRAM-resident fraction, the limiting resource, and the HBM capacity check.
 
 The core has no dependencies beyond Python 3.10 or later. To run the tests:
 
