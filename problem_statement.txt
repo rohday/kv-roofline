@@ -1,0 +1,7 @@
+As context length grows, LLM inference shifts from compute-bound to KV-cache-bandwidth-bound. Build a roofline model parameterized by context length, batch size, and quantization, and use it to explore which memory-hierarchy interventions (bigger on-chip SRAM cache, HBM bandwidth increase, KV-cache compression) yield the best arithmetic-intensity improvement per unit area/energy. Deliverable: Parameterized roofline model/tool, design-space exploration results, recommended memory-hierarchy configuration for 2-3 context-length regimes.
+
+Workflow:
+1) Core understanding of Problem statement
+2) 1 or 2 latest references (S.O.T.A)
+3) Gap identification/scope to beat SOTA
+4) High level implementation plan and roadmap
