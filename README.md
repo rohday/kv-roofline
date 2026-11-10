@@ -14,6 +14,10 @@ The model's inputs and metrics are specified in [`docs/baseline_spec.md`](docs/b
 - `kvroofline/core/analytical_decode.py`: per-step FLOPs, weight and KV traffic, KV footprint, arithmetic intensity, the single-tier roofline bound, and the KV-weight traffic crossover and HBM capacity limit of Singh (2026).
 - `kvroofline/core/hardware.py`: the H100-SXM validation configuration and the 192 GB baseline.
 - `kvroofline/core/hierarchical_roofline.py`: the two-tier SRAM and HBM bound (summed and overlapped), the SRAM-resident fraction, the limiting resource, and the HBM capacity check.
+- `kvroofline/cost/params.py`: area and energy parameters with their sources, and the low and high values used for sensitivity analysis.
+- `kvroofline/cost/hbm.py`: the HBM generation and stack count that realize a given bandwidth.
+- `kvroofline/cost/area.py`: area added relative to the baseline, and the reticle check.
+- `kvroofline/cost/energy.py`: energy per token (compute, dequantization, SRAM and HBM reads, SRAM leakage, HBM background power) and average power.
 
 The core has no dependencies beyond Python 3.10 or later. To run the tests:
 
