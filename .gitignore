@@ -32,3 +32,6 @@ Thumbs.db
 
 # Local environment and secrets
 .env
+
+# Local notes (not shared)
+progress.md
