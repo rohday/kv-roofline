@@ -4,6 +4,24 @@
 
 The project examines which memory-system interventions (larger on-chip SRAM, higher HBM bandwidth, and KV-cache compression or quantization) yield the greatest decode-performance benefit for long-context LLM inference across context lengths and batch sizes, subject to area and energy constraints. The problem statement, objectives, phased plan, and success criteria are specified in [`kv_roofline_project_brief.md`](kv_roofline_project_brief.md).
 
+## Analytical model
+
+The model's inputs and metrics are specified in [`docs/baseline_spec.md`](docs/baseline_spec.md). The code is in `kvroofline/`:
+
+- `kvroofline/core/model_params.py`: Llama-3-8B and Llama-3-70B configurations.
+- `kvroofline/core/kv_formats.py`: BF16, INT8, INT4, and KIVI-style INT2 KV formats, with group metadata and the full-precision residual window.
+- `kvroofline/core/sparsity.py`: Quest-style query-aware sparsity.
+- `kvroofline/core/analytical_decode.py`: per-step FLOPs, weight and KV traffic, KV footprint, arithmetic intensity, the single-tier roofline bound, and the KV-weight traffic crossover and HBM capacity limit of Singh (2026).
+
+The core has no dependencies beyond Python 3.10 or later. To run the tests:
+
+```
+python -m venv .venv
+.venv\Scripts\activate          # Windows; on Linux or macOS: source .venv/bin/activate
+pip install -r requirements.txt
+pytest
+```
+
 ## Collaboration
 
 - `main` holds reviewed, stable work only. No direct commits to `main` after the initial commit.
