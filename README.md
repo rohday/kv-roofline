@@ -19,7 +19,19 @@ The model's inputs and metrics are specified in [`docs/baseline_spec.md`](docs/b
 - `kvroofline/cost/area.py`: area added relative to the baseline, and the reticle check.
 - `kvroofline/cost/energy.py`: energy per token (compute, dequantization, SRAM and HBM reads, SRAM leakage, HBM background power) and average power.
 
-The core has no dependencies beyond Python 3.10 or later. To run the tests:
+- `kvroofline/dse/grid.py`: the sweep grid and area budgets (spec, Sections 3 and 8.3).
+- `kvroofline/dse/sweep.py`: evaluates every design and writes the results.
+- `kvroofline/dse/select.py`: best design within an area budget, the winning intervention class per workload, and Pareto fronts.
+
+To run the full sweep (about 180,000 designs, a few seconds):
+
+```
+python -m kvroofline.dse
+```
+
+It writes `results/sweep.csv` (one row per design) and `results/best_by_budget.csv` (the best design per workload, SRAM-bandwidth scenario, area budget, and allowed intervention class). `results/` is not committed; rerun the command to regenerate it.
+
+The code has no dependencies beyond Python 3.10 or later. To run the tests:
 
 ```
 python -m venv .venv

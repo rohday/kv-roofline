@@ -35,3 +35,6 @@ Thumbs.db
 
 # Local notes (not shared)
 progress.md
+
+# Sweep output (regenerate with: python -m kvroofline.dse)
+results/

@@ -1,0 +1,61 @@
+"""Choose designs from sweep rows (baseline spec, Section 8.3).
+
+All functions take the rows of one workload and one SRAM-bandwidth scenario,
+as produced by `sweep_workload`.
+"""
+
+CLASSES = ("kv", "sram", "hbm")
+
+
+def _allowed(row: dict, classes: tuple[str, ...], include_downgrades: bool) -> bool:
+    if not row["feasible"] or (row["downgrade"] and not include_downgrades):
+        return False
+    used = () if row["interventions"] == "none" else row["interventions"].split("+")
+    return all(c in classes for c in used)
+
+
+def best_under_budget(
+    rows: list[dict],
+    budget_mm2: float,
+    classes: tuple[str, ...] = CLASSES,
+    include_downgrades: bool = False,
+) -> dict | None:
+    """Highest-throughput feasible design within `budget_mm2` of added area, using only `classes`.
+
+    Ties are broken by lower energy per token. Returns None if no design qualifies.
+    """
+    candidates = [
+        r
+        for r in rows
+        if r["added_area_mm2"] <= budget_mm2 and _allowed(r, classes, include_downgrades)
+    ]
+    if not candidates:
+        return None
+    return max(candidates, key=lambda r: (r["throughput"], -r["energy_per_token_mj"]))
+
+
+def winning_class(rows: list[dict], budget_mm2: float) -> tuple[str | None, dict[str, dict | None]]:
+    """Best design per single intervention class and with all classes combined.
+
+    Returns the class whose single-class best has the highest throughput (the
+    regime-map entry, gap G3), and the chosen design for each of
+    'kv', 'sram', 'hbm' and 'any'.
+    """
+    best = {c: best_under_budget(rows, budget_mm2, (c,)) for c in CLASSES}
+    best["any"] = best_under_budget(rows, budget_mm2)
+    singles = {c: r for c, r in best.items() if c in CLASSES and r is not None}
+    if not singles:
+        return None, best
+    winner = max(singles, key=lambda c: (singles[c]["throughput"], -singles[c]["energy_per_token_mj"]))
+    return winner, best
+
+
+def pareto_front(rows: list[dict], cost: str = "added_area_mm2", value: str = "throughput") -> list[dict]:
+    """Feasible designs not dominated in (lower `cost`, higher `value`), sorted by cost."""
+    feasible = sorted((r for r in rows if r["feasible"]), key=lambda r: (r[cost], -r[value]))
+    front, best_value = [], float("-inf")
+    for r in feasible:
+        if r[value] > best_value:
+            front.append(r)
+            best_value = r[value]
+    return front
