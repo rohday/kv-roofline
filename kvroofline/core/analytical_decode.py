@@ -24,6 +24,8 @@ class DecodeStep:
     weight_bytes: float
     kv_footprint_bytes: float  # resident KV cache, all requests
     kv_traffic_bytes: float  # KV bytes read this step, all requests
+    sparsity: QuestSparsity | None = None
+    n_layers: int = 0
 
     @property
     def flops(self) -> float:
@@ -66,6 +68,8 @@ def decode_step(
         weight_bytes=model.weight_bytes(bytes_per_weight),
         kv_footprint_bytes=footprint,
         kv_traffic_bytes=rho * footprint,
+        sparsity=sparsity,
+        n_layers=model.n_layers,
     )
 
 

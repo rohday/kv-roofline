@@ -7,6 +7,7 @@ from kvroofline.core.analytical_decode import (
     hbm_capacity_context,
     kv_weight_crossover,
 )
+from kvroofline.core.attention import AttentionShape
 from kvroofline.core.hardware import BASELINE, H100_SXM, HardwareConfig
 from kvroofline.core.hierarchical_roofline import RooflineResult, evaluate, evaluate_decode
 from kvroofline.core.kv_formats import BF16, INT2_KIVI, INT4, INT8, KV_FORMATS, KVFormat
@@ -24,6 +25,7 @@ __all__ = [
     "LLAMA3_8B",
     "LLAMA3_70B",
     "MODELS",
+    "AttentionShape",
     "DecodeStep",
     "HardwareConfig",
     "KVFormat",
