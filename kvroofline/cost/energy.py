@@ -35,9 +35,14 @@ class EnergyBreakdown:
     compute: float
     dequant: float
     sram_read: float
-    hbm_read: float
+    hbm_read_weights: float
+    hbm_read_kv: float
     sram_leakage: float
     hbm_background: float
+
+    @property
+    def hbm_read(self) -> float:
+        return self.hbm_read_weights + self.hbm_read_kv
 
     @property
     def total(self) -> float:
@@ -49,6 +54,27 @@ class EnergyBreakdown:
             + self.sram_leakage
             + self.hbm_background
         )
+
+    def terms_per_token(self) -> dict[str, float]:
+        """Energy per token in joules, grouped by what sets each term.
+
+        'weights' is shared by the batch and falls as 1/B. 'kv' and 'compute'
+        are paid by every request and do not fall with batch. 'static' is
+        proportional to step time, so only its share from weight reads falls
+        as 1/B; its share from KV reads and compute does not.
+        """
+        return {
+            "weights": self.hbm_read_weights / self.batch,
+            "kv": (self.hbm_read_kv + self.sram_read + self.dequant) / self.batch,
+            "compute": self.compute / self.batch,
+            "static": (self.sram_leakage + self.hbm_background) / self.batch,
+        }
+
+    @property
+    def dominant_term(self) -> str:
+        """Largest group in `terms_per_token`."""
+        terms = self.terms_per_token()
+        return max(terms, key=terms.get)
 
     @property
     def per_token(self) -> float:
@@ -67,14 +93,15 @@ def step_energy(
     """Energy of the decode step in `result`, run on `hw`, using the summed time bound."""
     step = result.step
     t = result.t_summed
-    hbm = hbm_config(hw.hbm_bandwidth)
+    hbm_j_per_byte = 8 * hbm_config(hw.hbm_bandwidth).generation.read_pj_per_bit * params.hbm_read_energy_scale * PJ
     return EnergyBreakdown(
         batch=step.batch,
         step_time=t,
         compute=(step.flops_dense + step.flops_attn) * params.op_pj * PJ,
         dequant=step.ops_dequant * params.deq_op_pj * PJ,
         sram_read=8 * result.sram_kv_bytes * sram_read_pj_per_bit(hw.sram_capacity, params) * PJ,
-        hbm_read=8 * result.hbm_bytes * hbm.generation.read_pj_per_bit * PJ,
+        hbm_read_weights=step.weight_bytes * hbm_j_per_byte,
+        hbm_read_kv=result.hbm_kv_bytes * hbm_j_per_byte,
         # Leakage covers the KV-available SRAM only; the reserved share is the same in every design.
         sram_leakage=(
             params.sram_leak_w_per_gib * hw.sram_capacity / GiB * t if params.include_sram_leakage else 0.0

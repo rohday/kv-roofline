@@ -167,3 +167,34 @@ def test_sensitivity_ranges_bracket_nominal():
         if isinstance(nominal, float):
             assert low <= nominal <= high, name
         replace(NOMINAL, **{name: low})  # every range value must be a valid parameter
+
+
+# --- Energy per token by term ---
+
+
+def test_energy_terms_sum_to_energy_per_token():
+    e, _ = _energy(LLAMA3_8B, 32768, 16, fmt=INT2_KIVI)
+    assert sum(e.terms_per_token().values()) == pytest.approx(e.per_token)
+
+
+def test_weight_term_falls_with_batch_and_kv_and_compute_terms_do_not():
+    no_sram = replace(BASELINE, sram_capacity=0)
+    small = _energy(LLAMA3_8B, 8192, 1, hw=no_sram)[0].terms_per_token()
+    large = _energy(LLAMA3_8B, 8192, 64, hw=no_sram)[0].terms_per_token()
+    assert large["weights"] == pytest.approx(small["weights"] / 64)
+    assert large["kv"] == pytest.approx(small["kv"])
+    assert large["compute"] == pytest.approx(small["compute"])
+    assert small["static"] / 64 < large["static"] < small["static"]
+
+
+def test_dominant_energy_term_by_regime():
+    assert _energy(LLAMA3_70B, 2048, 1)[0].dominant_term == "weights"
+    assert _energy(LLAMA3_8B, 32768, 16)[0].dominant_term == "kv"
+    assert _energy(LLAMA3_8B, 2048, 256)[0].dominant_term == "compute"
+
+
+def test_hbm_read_energy_scale_scales_hbm_terms_only():
+    base, _ = _energy(LLAMA3_8B, 8192, 4)
+    high, _ = _energy(LLAMA3_8B, 8192, 4, params=replace(NOMINAL, hbm_read_energy_scale=1.5))
+    assert high.hbm_read == pytest.approx(1.5 * base.hbm_read)
+    assert high.compute == base.compute

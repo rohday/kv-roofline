@@ -24,6 +24,9 @@ class CostParams:
     # HBM (per-generation bandwidth and energy are in hbm.py)
     hbm_stack_area_mm2: float = 16.2  # LLMCompass Table II: PHY 10.45 + controller 5.74 mm²
     hbm_bg_w_per_gib: float = 0.075  # MemExplorer Table II (50-100 mW/GB), midpoint
+    # Multiplies the per-generation read energy in hbm.py. The range (spec, Section 7.1)
+    # is 3.0-5.74 pJ/bit around the 3.9 pJ/bit nominal; it is applied to every generation.
+    hbm_read_energy_scale: float = 1.0
 
     # Compute and dequantization
     op_pj: float = 0.71  # upper bound: H100 TDP / peak BF16 FLOP/s
@@ -49,6 +52,7 @@ SENSITIVITY_RANGES: dict[str, tuple[object, object]] = {
     ),
     "sram_leak_w_per_gib": (10.0, 50.0),
     "hbm_bg_w_per_gib": (0.050, 0.100),
+    "hbm_read_energy_scale": (3.0 / 3.9, 5.74 / 3.9),  # MemExplorer HBM3E; LLMET HBM3E with I/O
     "op_pj": (0.2, 0.71),
     "dequant_area_mm2": (1.0, 10.0),
 }

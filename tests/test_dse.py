@@ -1,9 +1,12 @@
 import csv
+from dataclasses import replace
 
 import pytest
 
 from kvroofline.core import BASELINE, BF16, INT2_KIVI, LLAMA3_8B, LLAMA3_70B, evaluate_decode
+from kvroofline.cost.params import NOMINAL
 from kvroofline.dse import DEFAULT_GRID, SweepGrid, best_under_budget, pareto_front, run, sweep_workload, winning_class
+from kvroofline.dse.sensitivity import compare, selections
 
 SMALL_GRID = SweepGrid(
     models=(LLAMA3_8B,),
@@ -86,6 +89,27 @@ def test_kv_wins_at_32k_batch_16(rows_8b_32k_b16):
     assert winner == "kv"
 
 
+def test_energy_objective_picks_lowest_energy_per_token(rows_8b_32k_b16):
+    best = best_under_budget(rows_8b_32k_b16, 400, objective="energy")
+    assert all(
+        r["energy_per_token_mj"] >= best["energy_per_token_mj"]
+        for r in rows_8b_32k_b16
+        if r["feasible"] and r["added_area_mm2"] <= 400 and not r["downgrade"]
+    )
+
+
+def test_unknown_objective_is_rejected(rows_8b_32k_b16):
+    with pytest.raises(ValueError):
+        best_under_budget(rows_8b_32k_b16, 400, objective="cost")
+
+
+def test_sweep_rows_carry_energy_terms(rows_8b_32k_b16):
+    r = rows_8b_32k_b16[0]
+    terms = sum(r[f"e_{k}_mj"] for k in ("weights", "kv", "compute", "static"))
+    assert terms == pytest.approx(r["energy_per_token_mj"])
+    assert r["energy_dominant"] in ("weights", "kv", "compute", "static")
+
+
 def test_pareto_front_is_non_dominated(rows_8b_32k_b16):
     front = pareto_front(rows_8b_32k_b16)
     areas = [r["added_area_mm2"] for r in front]
@@ -116,3 +140,19 @@ def test_run_writes_csvs(tmp_path):
         best = list(csv.DictReader(f))
     assert len(best) == counts["selections"] > 0
     assert {r["allowed"] for r in best} == {"kv", "sram", "hbm", "any"}
+    assert {r["objective"] for r in best} == {"throughput", "energy"}
+
+
+def test_sensitivity_nominal_against_itself_changes_nothing():
+    nominal = selections(NOMINAL, SMALL_GRID, (50.0,))
+    counts = compare(nominal, nominal)
+    assert all(c["selections"] > 0 for c in counts.values())
+    assert all(c["winner"] == c["design"] == c["energy_dominant"] == 0 for c in counts.values())
+
+
+def test_sensitivity_detects_dominant_term_change():
+    # Llama-3-8B, 2K, batch 256, BF16: compute dominates at 0.71 pJ/FLOP, KV reads at 0.2 pJ/FLOP.
+    grid = replace(SMALL_GRID, contexts=(2048,), batches=(256,), kv_formats=(BF16,), sparsity_budgets=(None,))
+    nominal = selections(NOMINAL, grid, (50.0,))
+    low = selections(replace(NOMINAL, op_pj=0.2), grid, (50.0,))
+    assert compare(nominal, low)["throughput"]["energy_dominant"] > 0
