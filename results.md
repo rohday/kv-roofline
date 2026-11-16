@@ -2,7 +2,7 @@
 
 Running record of model checks and design-space results. Update this file when new results come in; keep older sections and note what changed in the log at the end.
 
-Last updated: 2026-11-14 (energy per token and sensitivity analysis).
+Last updated: 2026-11-16 (analytical attention model).
 
 All numbers use the nominal parameters in [`docs/baseline_spec.md`](docs/baseline_spec.md), an efficiency factor $\eta = 1$ (ideal hardware, not yet calibrated), and the assumption that every KV token is equally likely to be read. They are model predictions, not measurements.
 
@@ -12,9 +12,10 @@ All numbers use the nominal parameters in [`docs/baseline_spec.md`](docs/baselin
 python -m venv .venv
 .venv\Scripts\activate          # Windows; on Linux or macOS: source .venv/bin/activate
 pip install -r requirements.txt
-pytest                          # 132 tests
+pytest                          # 181 tests
 python -m kvroofline.dse        # full sweep; writes results/sweep.csv and results/best_by_budget.csv
 python -m kvroofline.dse.sensitivity   # writes results/sensitivity.csv
+python -m kvroofline.dse.attention_report   # prints the tables of Section 4.5
 ```
 
 `results/` is not committed. The sweep takes about 5 seconds and the sensitivity analysis about 40 seconds.
@@ -23,7 +24,7 @@ python -m kvroofline.dse.sensitivity   # writes results/sensitivity.csv
 
 ## 1. Tests
 
-132 tests, all passing.
+181 tests, all passing.
 
 | File | Tests | What they check |
 |---|---|---|
@@ -31,6 +32,7 @@ python -m kvroofline.dse.sensitivity   # writes results/sensitivity.csv
 | `tests/test_analytical_decode.py` | 21 | Singh (2026) Table 4 crossovers (10 values) and Eq. 13 capacity limits; FLOP counts; batch-1 arithmetic intensity ≈ 1; dequantization operation counts; sparsity cuts traffic but not footprint |
 | `tests/test_hierarchical_roofline.py` | 43 | With no SRAM the two-tier model equals the flat roofline; hand-computed worked examples; SRAM-resident fraction falls with context and rises with lower precision; overlapped bound ≤ summed bound; efficiency scaling; HBM feasibility; limiting resource |
 | `tests/test_cost.py` | 34 | HBM generation and stack choice per bandwidth; 1 GiB SRAM ≈ 369 mm²; reticle check for planar SRAM; SRAM energy through the LLMET reference points; compute ≈ 2% of decode energy at batch 1; each energy term moves in the expected direction; energy terms sum to the total, and only the weight and static terms fall with batch; dominant term in three regimes |
+| `tests/test_attention.py` | 49 | Attention masses sum to 1 and match explicitly constructed weights; uniform shape gives top-k mass k/C and N_eff = C; hand-checked top-k, N_eff and sparse SRAM hit values; missed mass falls with budget and with concentration; the alpha threshold for a target missed mass reproduces the target, falls with budget, rises with context and falls with the sink and recent-window shares; the SRAM-gain threshold reproduces its target and the gain rises with alpha; dense SRAM hits equal capacity over footprint; `evaluate` without an attention shape is unchanged; quantization noise scaling; report tables |
 | `tests/test_dse.py` | 19 | Grid size; baseline row matches a direct evaluation; intervention labels; selection respects budget and feasibility; selection by energy picks the lowest energy per token; Pareto front is non-dominated; infeasible workloads; CSV output; sensitivity comparison |
 
 ---
@@ -181,12 +183,118 @@ Each parameter in `SENSITIVITY_RANGES` (`kvroofline/cost/params.py`) was set to 
 3. **The dominant energy term is the least robust result.** It depends mainly on the compute energy per FLOP (144 of 928 selections change), for the reason given in Section 4.3, finding 3.
 4. The SRAM read energy and SRAM leakage ranges change no selection, because SRAM is not selected by the energy objective and adds at most 2.2% under the throughput objective.
 
+### 4.5 Attention concentration (analytical)
+
+This section replaces the uniform-access assumption with a parametric model of how one head distributes attention over the $C$ past tokens (`kvroofline/core/attention.py`). It contains no measurements. The concentration $\alpha$ and the sink and recent-window shares are unknown inputs, treated here as free parameters. Each result is stated as a condition on them: it holds only if the attention concentration is at least a threshold $\alpha^*$. No value of $\alpha$ or of the shares is claimed to describe any real model. The measured concentration will be added when attention has been measured.
+
+**Model.** The first $n_{\text{sink}}$ tokens share a fixed mass $s_{\text{sink}}$ and the last $n_{\text{recent}}$ tokens share a fixed mass $s_{\text{recent}}$, each uniformly. The remaining $M = C - n_{\text{sink}} - n_{\text{recent}}$ middle tokens share the rest, with the weight of the token of rank $r$ (by weight) given by a power law:
+
+$$a(r) = \left(1 - s_{\text{sink}} - s_{\text{recent}}\right)\frac{r^{-\alpha}}{H_M(\alpha)}, \qquad H_M(\alpha) = \sum_{r=1}^{M} r^{-\alpha}.$$
+
+The exponent $\alpha$ is the concentration: $\alpha = 0$ is uniform over the middle, and larger $\alpha$ concentrates the mass on fewer tokens. Three settings of the shares are used throughout: none ($n_{\text{sink}} = n_{\text{recent}} = 0$), 10% / 20% ($n_{\text{sink}} = 4$, $s_{\text{sink}} = 0.10$, $n_{\text{recent}} = 64$, $s_{\text{recent}} = 0.20$) and 30% / 30% (same token counts, $s_{\text{sink}} = s_{\text{recent}} = 0.30$). They are settings of a knob, not estimates. The exact uniform baseline ($C$ tokens of equal weight) is also used.
+
+The quantities derived from the shape are:
+
+- **Top-$k$ mass** $T(k)$: the sum of the $k$ largest weights over all three groups. The groups are merged by weight, because a concentrated middle can outweigh the per-token weight of the recent window. $H_M(\alpha)$ is evaluated by the Euler–Maclaurin approximation (relative error below $10^{-8}$), so every quantity costs constant time and the model can be called inside the sweep (about 5 µs per `evaluate` call with a shape).
+- **Missed mass** (sparsity error) $m(k, C) = 1 - T(k)$.
+- **Effective tokens** $N_{\text{eff}} = 1 / \sum_i a_i^2$.
+- **Quantization noise.** A $b$-bit uniform quantizer over a group of range $R$ has step $\Delta = R/(2^b - 1)$ and noise variance $\Delta^2/12$. With the expected range of $G$ Gaussian elements ($R = 4.13$ RMS magnitudes at $G = 32$) scaled by an outlier ratio $\rho$, the relative noise of one element is $\varepsilon = \rho R / ((2^b - 1)\sqrt{12})$. The relative key-score noise is $\varepsilon_K$ and is not averaged over tokens. The relative value-output noise is $\varepsilon_V / \sqrt{N_{\text{eff}}}$, because independent value errors average over the attended tokens. The two add in quadrature. The sparsity term (missed mass) and the quantization terms are reported separately and are not summed.
+- **Page view.** For pages of 16 tokens, the sink and recent-window pages are taken first, and each hot middle token is assumed to lie in its own page, surrounded by tokens of average weight (no spatial locality). At 128K context with the 10% / 20% shares, 64 pages (1,024 tokens) capture 56.7% of the attention at $\alpha = 1$ against 72.1% for the top 1,024 tokens, and 99.3% against 99.96% at $\alpha = 2$.
+- **SRAM hit fraction.** With dense attention every token is read once per step whatever its weight, so an SRAM holding $S$ of $C$ tokens serves $\min(1, S/C)$ of the reads for every shape. The shape matters only for sparse reads. Static placement cannot follow the selected set as it changes between steps, so a token of weight $a_i$ is assumed to be selected with probability $\pi_i = \min(1, \lambda a_i)$, with $\lambda$ chosen so that $\sum_i \pi_i = k$ (a stationary hotness profile, **ASSUMPTION**). The SRAM holds the $S$ tokens with the highest $\pi_i$ and serves the fraction $\sum_{i \in \text{SRAM}} \pi_i / k$ of the reads. This equals $S/C$ for the uniform shape and for $k = C$, and it equals $S/k$ while the SRAM holds no more tokens than the always-selected set (those with $\pi_i = 1$). A separate reuse parameter is therefore not needed. A real hot set that changes between steps would lower the hit fraction. Selection is at token granularity, whereas Quest reads pages; with hot tokens scattered one per page, the token-level hit fraction is an upper bound on what a page-granular SRAM would serve, so the thresholds below for SRAM gain are lower bounds on the required $\alpha$.
+- **SRAM mode in the roofline.** `evaluate(step, hw, attention=shape)` changes the SRAM-served share of KV traffic only for steps that use Quest sparsity. The first two (dense) layers and the per-page metadata ($1/16$ of each sparse layer) are read in full and are served at the resident fraction $\alpha_{\text{res}} = S_{\text{SRAM}}/S_{KV}$. The selected tokens of a sparse layer, $K/C$ of its bytes, are served at the hit fraction above for an SRAM holding $\alpha_{\text{res}} C$ tokens per request. Without a shape the model is unchanged and the sweep output is identical.
+
+**Threshold for the sparsity error.** The missed mass falls as $\alpha$ rises. For a token budget $k$ and context $C$, the threshold $\alpha^*$ is the smallest $\alpha$ at which $m(k, C) \le 1\%$ (respectively $5\%$), found by bisection on $\alpha$ (tolerance $10^{-6}$). A budget of $k$ tokens misses at most 1% (5%) of the attention only if $\alpha \ge \alpha^*$ in the table, for the stated sink and recent-window shares.
+
+Smallest $\alpha$ with missed mass at most 1%:
+
+| Sink / recent share | $k$ | 8K | 16K | 32K | 64K | 128K | 256K |
+|---|---|---|---|---|---|---|---|
+| none | 1024 | 1.57 | 1.59 | 1.60 | 1.61 | 1.61 | 1.61 |
+| none | 2048 | 1.48 | 1.51 | 1.53 | 1.54 | 1.55 | 1.56 |
+| none | 4096 | 1.35 | 1.43 | 1.47 | 1.49 | 1.50 | 1.51 |
+| 10% / 20% | 1024 | 1.52 | 1.54 | 1.55 | 1.56 | 1.57 | 1.57 |
+| 10% / 20% | 2048 | 1.43 | 1.47 | 1.49 | 1.50 | 1.51 | 1.51 |
+| 10% / 20% | 4096 | 1.30 | 1.38 | 1.42 | 1.44 | 1.46 | 1.46 |
+| 30% / 30% | 1024 | 1.43 | 1.46 | 1.47 | 1.48 | 1.49 | 1.49 |
+| 30% / 30% | 2048 | 1.34 | 1.38 | 1.41 | 1.42 | 1.43 | 1.44 |
+| 30% / 30% | 4096 | 1.21 | 1.30 | 1.34 | 1.37 | 1.38 | 1.39 |
+
+Smallest $\alpha$ with missed mass at most 5%:
+
+| Sink / recent share | $k$ | 8K | 16K | 32K | 64K | 128K | 256K |
+|---|---|---|---|---|---|---|---|
+| none | 1024 | 1.31 | 1.34 | 1.36 | 1.37 | 1.38 | 1.38 |
+| none | 2048 | 1.22 | 1.27 | 1.30 | 1.32 | 1.33 | 1.34 |
+| none | 4096 | 1.08 | 1.19 | 1.24 | 1.27 | 1.29 | 1.30 |
+| 10% / 20% | 1024 | 1.25 | 1.28 | 1.30 | 1.32 | 1.33 | 1.34 |
+| 10% / 20% | 2048 | 1.16 | 1.21 | 1.25 | 1.27 | 1.28 | 1.29 |
+| 10% / 20% | 4096 | 1.01 | 1.13 | 1.19 | 1.22 | 1.24 | 1.25 |
+| 30% / 30% | 1024 | 1.14 | 1.18 | 1.21 | 1.22 | 1.24 | 1.25 |
+| 30% / 30% | 2048 | 1.04 | 1.11 | 1.15 | 1.18 | 1.20 | 1.21 |
+| 30% / 30% | 4096 | 0.86 | 1.02 | 1.09 | 1.13 | 1.15 | 1.17 |
+
+**Dependence on $\alpha$.** Missed mass (%) at $k = 1{,}024$, with the 30% / 30% shares:
+
+| $\alpha$ | 8K | 32K | 128K | 256K |
+|---|---|---|---|---|
+| 0 | 35.29 | 38.83 | 39.71 | 39.85 |
+| 0.5 | 26.49 | 33.29 | 36.66 | 37.64 |
+| 1 | 8.93 | 12.88 | 15.92 | 17.20 |
+| 1.5 | 0.66 | 0.82 | 0.91 | 0.93 |
+| 2 | 0.02 | 0.02 | 0.03 | 0.03 |
+
+**Effective tokens** $N_{\text{eff}}$, with the 10% / 20% shares:
+
+| Concentration | 8K | 16K | 32K | 64K | 128K | 256K |
+|---|---|---|---|---|---|---|
+| uniform | 8,192 | 16,384 | 32,768 | 65,536 | 131,072 | 262,144 |
+| alpha = 0.5 | 306 | 312 | 316 | 318 | 319 | 319 |
+| alpha = 1 | 84 | 93 | 102 | 111 | 119 | 127 |
+| alpha = 1.5 | 11 | 11 | 11 | 11 | 11 | 11 |
+| alpha = 2 | 5 | 5 | 5 | 5 | 5 | 5 |
+
+**Quantization noise** at 128K context, $G = 32$, in percent of the RMS element magnitude (value-output noise with the 10% / 20% shares):
+
+| Format | Key score, $\rho = 1$ | Key score, $\rho = 3$ | Value output, uniform | Value output, $\alpha = 1$ | Value output, $\alpha = 2$ |
+|---|---|---|---|---|---|
+| INT8 | 0.5 | 1.4 | 0.00 | 0.04 | 0.21 |
+| INT4 | 8.0 | 23.9 | 0.02 | 0.73 | 3.55 |
+| INT2-KIVI | 39.8 | 119.3 | 0.11 | 3.65 | 17.75 |
+
+**Threshold for the SRAM gain.** Llama-3-8B, BF16, Quest with a 1K-token budget, 1 GiB of SRAM. The gain is the step time of the baseline accelerator with uniform access divided by the step time of the design with the SRAM and the shape (summed bound). The table gives the smallest $\alpha$ in $[0, 4]$ at which the gain reaches 2% and 5%, found by bisection (the gain rises with $\alpha$, checked on a grid in the tests), and the gain at $\alpha = 4$ where a threshold is not reached.
+
+| Context, batch | SRAM bandwidth (TB/s) | Sink / recent share | $\alpha^*$ for gain ≥ 2% | $\alpha^*$ for gain ≥ 5% | Gain at $\alpha = 4$ (%) |
+|---|---|---|---|---|---|
+| 32K, 16 | 5.5 | none | >4 | >4 | 1.70 |
+| 32K, 16 | 5.5 | 10% / 20% | >4 | >4 | 1.70 |
+| 32K, 16 | 5.5 | 30% / 30% | >4 | >4 | 1.70 |
+| 32K, 16 | 16 | none | 0.81 | >4 | 3.52 |
+| 32K, 16 | 16 | 10% / 20% | 0.72 | >4 | 3.52 |
+| 32K, 16 | 16 | 30% / 30% | 0.72 | >4 | 3.52 |
+| 128K, 8 | 5.5 | none | >4 | >4 | 1.20 |
+| 128K, 8 | 5.5 | 10% / 20% | >4 | >4 | 1.21 |
+| 128K, 8 | 5.5 | 30% / 30% | >4 | >4 | 1.21 |
+| 128K, 8 | 16 | none | 1.76 | >4 | 2.47 |
+| 128K, 8 | 16 | 10% / 20% | 1.68 | >4 | 2.49 |
+| 128K, 8 | 16 | 30% / 30% | 1.68 | >4 | 2.49 |
+
+**Findings.** Each is a condition on the unmeasured concentration.
+
+1. **A 1K to 4K token budget keeps the missed mass at or below 1% only if $\alpha$ is at least 1.21 to 1.61, and at or below 5% only if $\alpha$ is at least 0.86 to 1.38.** The range over the tested shares, budgets and contexts of 8K to 256K is given by the two threshold tables. All thresholds exceed 1 except one: the 5% threshold at 8K context with a 4K budget and the 30% / 30% shares is 0.86. Thresholds rise with context and fall with budget: from 8K to 256K context the 1% threshold rises by 0.04 to 0.18 and the 5% threshold by 0.07 to 0.31, and quadrupling the budget from 1,024 to 4,096 lowers the 1% threshold by 0.10 to 0.11 at 256K and by 0.22 at 8K. Larger sink and recent-window shares lower the thresholds: 30% / 30% against none lowers the 1% threshold by 0.12 to 0.14 and the 5% threshold by 0.13 to 0.22.
+2. **The growth of the sparsity error with context depends on $\alpha$, which is analytical.** For the uniform shape the missed mass is $1 - k/C$ and rises toward 1 as tokens are added. With sinks and a recent window, the missed mass is capped by the middle mass $1 - s_{\text{sink}} - s_{\text{recent}}$, and its growth with $C$ depends on the tail of the power law. For $\alpha < 1$ the missed mass tends to this cap, and it is already close to it at 8K when the middle is diffuse. At $\alpha = 1$ it grows like $\log C$. For $\alpha > 1$ it converges to a value that does not depend on $C$ and is set by $k$. In the dependence table, the absolute growth from 8K to 256K is 4.6, 11.2, 8.3, 0.27 and 0.01 percentage points for $\alpha = 0$, 0.5, 1, 1.5 and 2. Ratios are misleading here because of the cap (the ratio is 1.13 at $\alpha = 0$ and 1.42 at both 0.5 and 1.5). A loss that is flat in context is therefore ambiguous: it fits a saturated diffuse middle (high level, near the cap) and a fixed mass held by a fixed set of tokens (low level, $\alpha > 1$). The level of the missed mass, not its slope, separates a loss that rises with context from one that is constant. The thresholds above lie in the $\alpha > 1$ regime, where the context dependence is weak, which is why they change by at most 0.31 over a 32-fold change of context.
+3. **Effective tokens grow with context only for uniform attention.** For $\alpha = 0.5$, 1.5 and 2, $N_{\text{eff}}$ is nearly independent of $C$ (319, 11 and 5 tokens at 256K); at $\alpha = 1$ it grows slowly (84 to 127 over 8K to 256K); only the uniform shape grows linearly. Value noise falls as $1/\sqrt{N_{\text{eff}}}$, so a larger $\alpha$ raises it: for INT4 at 128K it is 0.02% (uniform), 0.73% ($\alpha = 1$) and 3.55% ($\alpha = 2$).
+4. **Under this model, key-score noise dominates the quantization error.** At 128K, INT4 gives 8.0% key-score noise against 0.02% to 3.55% value-output noise over the shapes in the table. The key term is unaveraged by assumption and is therefore an upper bound; its dependence on the unmeasured outlier ratio is linear (23.9% at $\rho = 3$). At 2 bits the noise approaches the signal magnitude and the $\Delta^2/12$ approximation no longer holds. The sparsity term is below the INT4 key-score noise of 8.0% ($\rho = 1$) only if $\alpha$ is at least a threshold that is no larger than the 5% threshold; the two terms are not combined.
+5. **1 GiB of SRAM gives at least a 2% step-time gain at 16 TB/s only if $\alpha \ge 0.72$ (32K context, batch 16) or $\alpha \ge 1.68$ (128K, batch 8) with sinks and a recent window, and 0.81 and 1.76 without them.** At 5.5 TB/s no $\alpha$ up to 4 reaches 2%: the gain at $\alpha = 4$ is 1.70% (32K, batch 16) and 1.2% (128K, batch 8). A 5% gain is not reached for any $\alpha$ up to 4 at either bandwidth: the gain at $\alpha = 4$ is 3.52% at 32K and 2.47% to 2.49% at 128K (16 TB/s). The sink and recent-window shares change the thresholds by less than 0.1. With a 4K-token budget, the 10% / 20% thresholds for a 2% gain at 16 TB/s fall to 0.40 (32K, batch 16) and 0.82 (128K, batch 8), the 5% gain is still not reached (maximum gain 2.84% and 2.50% at $\alpha = 4$), and 2% is not reached at 5.5 TB/s (maximum 1.38% and 1.22%). Over all sweep workloads that fit at baseline (Llama-3-8B, Quest-1K), the largest gain of 1 GiB at 16 TB/s is 1.030 for uniform access and 1.052 to 1.053 at $\alpha = 4$, all at 2K context.
+6. **The gain is bounded by traffic composition, not by $\alpha$.** At 1 GiB, 32K context and batch 16, the SRAM-served share of KV traffic is 1.6% for uniform access and, with the 10% / 20% shares, 2.8%, 8.5% and 11.0% at $\alpha = 0$, 1 and $\geq 2$; at 128K and batch 8 it is 0.8% (uniform) and 1.2%, 3.2%, 5.1% and 5.9% at $\alpha = 0$, 1, 2 and 4. Three causes limit the gain. First, weight traffic (16 GB for Llama-3-8B) is a large part of the HBM time. Second, under Quest the first two layers and the page metadata account for most of the KV traffic, and the model reads them uniformly: the selected tokens of the sparse layers are 19.5% of the KV traffic at 32K context and 5.7% at 128K, and the rest is served only at the resident fraction (1.6% and 0.8% at 1 GiB). The share therefore saturates at 11.0% at 32K once $\alpha \ge 2$, after which a larger $\alpha$ changes nothing. Third, 1 GiB holds 1.6% of a 64 GiB cache. A larger budget raises the ceiling at moderate $\alpha$ (with a 4K-token budget at 32K context the share saturates at 6.9% and the gain at 16 TB/s at 1.028), but the gain stays below 5% at both tested workloads with the 4K-token budget as well. A larger SRAM share would require the dense layers and the page metadata to be served from SRAM as well, which the model does not assume.
+
+**Dependence on unmeasured inputs.** Every threshold above depends on the assumed power-law form and on the sink and recent-window shares, and none is a statement about measured attention. The SRAM thresholds also assume that the hot set is stationary across steps, layers and heads; changes in the hot set raise the required $\alpha$. They need to be checked against measured attention and the measured overlap of the selected set between steps. The finding that the SRAM gain stays below 5% for every $\alpha$ up to 4 holds at the tested workloads with a 1K or 4K budget and over the sweep workloads with a 1K budget; traffic composition and weight traffic limit it, not the concentration.
+
 ---
 
 ## 5. Caveats
 
 1. $\eta = 1$: absolute throughput is idealized, and static energy, which scales with step time, is understated. Relative comparisons are less affected. Calibration is pending (validation step).
-2. Uniform KV access: SRAM holds a fraction of the cache proportional to its size. A placement policy that keeps the KV pages actually read (e.g. Quest's selected pages) in SRAM could change finding 2.
+2. Uniform KV access: SRAM holds a fraction of the cache proportional to its size. A placement policy that keeps the KV pages actually read (e.g. Quest's selected pages) in SRAM could change finding 2; Section 4.5 evaluates this case analytically as conditions on the attention concentration.
 3. Weights are always streamed from HBM, never kept in SRAM (spec convention 3). This keeps the study KV-focused but contributes to finding 2.
 4. Accuracy is not modeled. KIVI and Quest are each reported accurate on their own; the combination in finding 3 is not validated by either paper.
 5. HBM upgrades cost little area but significant money, which the model does not include.
@@ -196,7 +304,7 @@ Each parameter in `SENSITIVITY_RANGES` (`kvroofline/cost/params.py`) was set to 
 ## 6. Open questions
 
 1. Agree on proposed decisions D1–D8 (spec, Section 11).
-2. Add an SRAM mode where the sparse working set is placed in SRAM (caveat 2)?
+2. Fit the attention shape of Section 4.5 (concentration, sink and recent-window shares) to measured attention, and measure the step-to-step overlap of Quest's selected set (caveat 2)?
 3. Replace or supplement the area budget with a budget that binds (power, or monetary cost of HBM)?
 4. Allow combined KIVI + Quest, or restrict to one compression method at a time (caveat 4)?
 5. Add weight residency in SRAM as a sensitivity case (caveat 3)?
@@ -212,3 +320,4 @@ Each parameter in `SENSITIVITY_RANGES` (`kvroofline/cost/params.py`) was set to 
 
 - 2026-11-11: First version. Model validation, cost examples, and the first full sweep (PRs #1–#6).
 - 2026-11-14: Added energy per token by term (Section 4.3), selection by energy, and the sensitivity analysis (Section 4.4). Corrected finding 3 in Section 4.2, which held only at SRAM bandwidths of 3.8 and 5.5 TB/s.
+- 2026-11-16: Added the analytical attention model and an optional SRAM mode in `evaluate` (Section 4.5), reported as thresholds on the attention concentration (minimum alpha for a missed mass of 1% and 5%, and for an SRAM gain of 2% and 5%) Sweep output is unchanged when no attention shape is given. 181 tests.

@@ -13,6 +13,7 @@ The model's inputs and metrics are specified in [`docs/baseline_spec.md`](docs/b
 - `kvroofline/core/sparsity.py`: Quest-style query-aware sparsity.
 - `kvroofline/core/analytical_decode.py`: per-step FLOPs, weight and KV traffic, KV footprint, arithmetic intensity, the single-tier roofline bound, and the KV-weight traffic crossover and HBM capacity limit of Singh (2026).
 - `kvroofline/core/hardware.py`: the H100-SXM validation configuration and the 192 GB baseline.
+- `kvroofline/core/attention.py`: analytical model of how attention is spread over past tokens (sink, recent window, power-law middle with exponent alpha as a free parameter): missed mass of a token budget and the minimum alpha for a target missed mass, effective tokens, quantization noise, page view, and the SRAM hit fraction for sparse reads.
 - `kvroofline/core/hierarchical_roofline.py`: the two-tier SRAM and HBM bound (summed and overlapped), the SRAM-resident fraction, the limiting resource, and the HBM capacity check.
 - `kvroofline/cost/params.py`: area and energy parameters with their sources, and the low and high values used for sensitivity analysis.
 - `kvroofline/cost/hbm.py`: the HBM generation and stack count that realize a given bandwidth.
@@ -22,6 +23,7 @@ The model's inputs and metrics are specified in [`docs/baseline_spec.md`](docs/b
 - `kvroofline/dse/grid.py`: the sweep grid and area budgets (spec, Sections 3 and 8.3).
 - `kvroofline/dse/sweep.py`: evaluates every design and writes the results.
 - `kvroofline/dse/select.py`: best design within an area budget, the winning intervention class per workload, and Pareto fronts.
+- `kvroofline/dse/attention_report.py`: threshold tables for the attention model, the minimum power-law concentration for a given missed attention mass and for a given SRAM gain (`python -m kvroofline.dse.attention_report`).
 
 To run the full sweep (about 180,000 designs, a few seconds):
 
