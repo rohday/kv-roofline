@@ -12,6 +12,7 @@ import time
 from dataclasses import replace
 from pathlib import Path
 
+from kvroofline.compression_range import published_range_label
 from kvroofline.core.analytical_decode import decode_step
 from kvroofline.core.hardware import BASELINE, HardwareConfig
 from kvroofline.core.hierarchical_roofline import evaluate
@@ -57,6 +58,7 @@ def sweep_workload(
         for budget in grid.sparsity_budgets:
             sparsity = None if budget is None else QuestSparsity(token_budget=budget)
             step = decode_step(model, context, batch, kv_format, sparsity)
+            published_range = published_range_label(kv_format, sparsity, context)
             for sram_bw in grid.sram_bandwidths:
                 for sram_mib in grid.sram_mib:
                     for hbm_bw in grid.hbm_bandwidths:
@@ -82,6 +84,9 @@ def sweep_workload(
                                 "sram_bw_tbs": sram_bw / 1e12,
                                 "kv_format": kv_format.name,
                                 "sparsity_budget": budget or 0,
+                                "kv_bits_effective": kv_format.effective_bits,
+                                "kv_read_fraction": step.kv_read_fraction,
+                                "published_range": published_range,
                                 "sram_mib": sram_mib,
                                 "hbm_bw_tbs": hbm_bw / 1e12,
                                 "hbm_generation": hbm.generation.name,
