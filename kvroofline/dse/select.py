@@ -5,6 +5,16 @@ as produced by `sweep_workload`.
 """
 
 CLASSES = ("kv", "sram", "hbm")
+OBJECTIVES = ("throughput", "energy")
+
+
+def _rank(row: dict, objective: str) -> tuple[float, float]:
+    """Sort key, higher is better: the objective first, the other metric as tie-break."""
+    if objective == "throughput":
+        return row["throughput"], -row["energy_per_token_mj"]
+    if objective == "energy":
+        return -row["energy_per_token_mj"], row["throughput"]
+    raise ValueError(f"unknown objective {objective!r}; expected one of {OBJECTIVES}")
 
 
 def _allowed(row: dict, classes: tuple[str, ...], include_downgrades: bool) -> bool:
@@ -19,10 +29,13 @@ def best_under_budget(
     budget_mm2: float,
     classes: tuple[str, ...] = CLASSES,
     include_downgrades: bool = False,
+    objective: str = "throughput",
 ) -> dict | None:
-    """Highest-throughput feasible design within `budget_mm2` of added area, using only `classes`.
+    """Best feasible design within `budget_mm2` of added area, using only `classes`.
 
-    Ties are broken by lower energy per token. Returns None if no design qualifies.
+    `objective` is 'throughput' (highest tokens per second, ties broken by lower
+    energy per token) or 'energy' (lowest energy per token, ties broken by higher
+    throughput). Returns None if no design qualifies.
     """
     candidates = [
         r
@@ -31,22 +44,24 @@ def best_under_budget(
     ]
     if not candidates:
         return None
-    return max(candidates, key=lambda r: (r["throughput"], -r["energy_per_token_mj"]))
+    return max(candidates, key=lambda r: _rank(r, objective))
 
 
-def winning_class(rows: list[dict], budget_mm2: float) -> tuple[str | None, dict[str, dict | None]]:
+def winning_class(
+    rows: list[dict], budget_mm2: float, objective: str = "throughput"
+) -> tuple[str | None, dict[str, dict | None]]:
     """Best design per single intervention class and with all classes combined.
 
-    Returns the class whose single-class best has the highest throughput (the
-    regime-map entry, gap G3), and the chosen design for each of
+    Returns the class whose single-class best ranks highest under `objective`
+    (the regime-map entry, gap G3), and the chosen design for each of
     'kv', 'sram', 'hbm' and 'any'.
     """
-    best = {c: best_under_budget(rows, budget_mm2, (c,)) for c in CLASSES}
-    best["any"] = best_under_budget(rows, budget_mm2)
+    best = {c: best_under_budget(rows, budget_mm2, (c,), objective=objective) for c in CLASSES}
+    best["any"] = best_under_budget(rows, budget_mm2, objective=objective)
     singles = {c: r for c, r in best.items() if c in CLASSES and r is not None}
     if not singles:
         return None, best
-    winner = max(singles, key=lambda c: (singles[c]["throughput"], -singles[c]["energy_per_token_mj"]))
+    winner = max(singles, key=lambda c: _rank(singles[c], objective))
     return winner, best
 
 

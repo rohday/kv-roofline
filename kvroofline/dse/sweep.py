@@ -23,7 +23,7 @@ from kvroofline.cost.energy import step_energy
 from kvroofline.cost.hbm import hbm_config
 from kvroofline.cost.params import NOMINAL, CostParams
 from kvroofline.dse.grid import AREA_BUDGETS_MM2, DEFAULT_GRID, SweepGrid
-from kvroofline.dse.select import CLASSES, best_under_budget, winning_class
+from kvroofline.dse.select import CLASSES, OBJECTIVES, best_under_budget, winning_class
 
 MiB = 2**20
 
@@ -96,6 +96,8 @@ def sweep_workload(
                                 "t_overlapped_ms": r.t_overlapped * 1e3,
                                 "throughput": r.throughput,
                                 "energy_per_token_mj": e.per_token * 1e3,
+                                **{f"e_{k}_mj": v * 1e3 for k, v in e.terms_per_token().items()},
+                                "energy_dominant": e.dominant_term,
                                 "power_w": e.power,
                                 "added_area_mm2": a.added_mm2,
                             }
@@ -118,7 +120,10 @@ def run(
     params: CostParams = NOMINAL,
     budgets: tuple[float, ...] = AREA_BUDGETS_MM2,
 ) -> dict[str, int]:
-    """Run the sweep; write sweep.csv (every design) and best_by_budget.csv (one row per selection)."""
+    """Run the sweep; write sweep.csv (every design) and best_by_budget.csv (one row per selection).
+
+    Each workload, SRAM-bandwidth scenario and budget is selected once per objective in `OBJECTIVES`.
+    """
     out_dir.mkdir(parents=True, exist_ok=True)
     writers: dict = {}
     counts = {"designs": 0, "selections": 0}
@@ -132,20 +137,22 @@ def run(
                     best_rows = []
                     for sram_bw in grid.sram_bandwidths:
                         scenario = [r for r in rows if r["sram_bw_tbs"] == sram_bw / 1e12]
-                        for budget in budgets:
-                            winner, best = winning_class(scenario, budget)
-                            for label in (*CLASSES, "any"):
-                                choice = best[label]
-                                if choice is None:
-                                    continue
-                                best_rows.append(
-                                    {
-                                        "budget_mm2": budget,
-                                        "allowed": label,
-                                        "single_class_winner": winner,
-                                        **choice,
-                                    }
-                                )
+                        for objective in OBJECTIVES:
+                            for budget in budgets:
+                                winner, best = winning_class(scenario, budget, objective)
+                                for label in (*CLASSES, "any"):
+                                    choice = best[label]
+                                    if choice is None:
+                                        continue
+                                    best_rows.append(
+                                        {
+                                            "objective": objective,
+                                            "budget_mm2": budget,
+                                            "allowed": label,
+                                            "single_class_winner": winner,
+                                            **choice,
+                                        }
+                                    )
                     # Workloads whose KV cache never fits in HBM have no feasible design to select.
                     if best_rows:
                         _write(out_dir / "best_by_budget.csv", best_rows, list(best_rows[0]), writers)
