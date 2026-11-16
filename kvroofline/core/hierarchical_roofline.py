@@ -4,14 +4,15 @@ The SRAM-resident fraction alpha is computed from the KV footprint, not the
 traffic: sparsity changes how much of the cache is read, not how much of it
 fits on chip. KV accesses are assumed uniform over the cache, so a fraction
 alpha of KV reads is served from SRAM. Weights are always streamed from HBM.
-An optional attention shape replaces the uniform assumption for steps that use
-Quest sparsity (see `kvroofline.core.attention`).
+An optional attention shape, or a mix of shapes averaged over heads, replaces
+the uniform assumption for steps that use Quest sparsity (see
+`kvroofline.core.attention`).
 """
 
 from dataclasses import dataclass
 
 from kvroofline.core.analytical_decode import DecodeStep, decode_step
-from kvroofline.core.attention import AttentionShape, sram_hit_fraction
+from kvroofline.core.attention import AttentionMix, AttentionShape, sram_hit_fraction, sram_hit_fraction_mix
 from kvroofline.core.hardware import HardwareConfig
 from kvroofline.core.kv_formats import BF16, KVFormat
 from kvroofline.core.model_params import ModelConfig
@@ -63,13 +64,14 @@ class RooflineResult:
         return "hbm" if self.t_hbm >= self.t_sram else "sram"
 
 
-def _sparse_sram_share(step: DecodeStep, attention: AttentionShape, alpha: float) -> float:
+def _sparse_sram_share(step: DecodeStep, attention: AttentionShape | AttentionMix, alpha: float) -> float:
     """Share of the KV traffic of a Quest step served from SRAM, given the attention shape.
 
     Dense layers and the per-page metadata are read in full, so SRAM serves the
     fraction alpha of them. The selected tokens of a sparse layer are served
     according to the attention shape, for an SRAM that holds alpha * context
-    tokens per request.
+    tokens per request. For a mix, the hit fraction is averaged over its heads
+    outside the step's dense layers.
     """
     sp, context = step.sparsity, step.context
     layer_fraction = sp.layer_fraction(context)
@@ -77,12 +79,17 @@ def _sparse_sram_share(step: DecodeStep, attention: AttentionShape, alpha: float
         return alpha
     dense = min(sp.dense_layers, step.n_layers)
     sparse = step.n_layers - dense
-    hit = sram_hit_fraction(attention, context, alpha * context, sp.token_budget)
+    if isinstance(attention, AttentionMix):
+        hit = sram_hit_fraction_mix(attention.with_dense_layers(range(sp.dense_layers)), context, alpha * context, sp.token_budget)
+    else:
+        hit = sram_hit_fraction(attention, context, alpha * context, sp.token_budget)
     sram = dense * alpha + sparse * (alpha / sp.page_size + sp.token_budget / context * hit)
     return sram / (dense + sparse * layer_fraction)
 
 
-def evaluate(step: DecodeStep, hw: HardwareConfig, attention: AttentionShape | None = None) -> RooflineResult:
+def evaluate(
+    step: DecodeStep, hw: HardwareConfig, attention: AttentionShape | AttentionMix | None = None
+) -> RooflineResult:
     footprint = step.kv_footprint_bytes
     alpha = 1.0 if footprint == 0 else min(1.0, hw.sram_capacity / footprint)
     share = alpha if attention is None or step.sparsity is None else _sparse_sram_share(step, attention, alpha)
@@ -111,7 +118,7 @@ def evaluate_decode(
     kv_format: KVFormat = BF16,
     sparsity: QuestSparsity | None = None,
     bytes_per_weight: float = 2.0,
-    attention: AttentionShape | None = None,
+    attention: AttentionShape | AttentionMix | None = None,
 ) -> RooflineResult:
     """Build the decode step for a workload and evaluate it on `hw`."""
     step = decode_step(model, context, batch, kv_format, sparsity, bytes_per_weight)

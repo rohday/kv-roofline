@@ -6,18 +6,25 @@ import pytest
 from kvroofline.core import BASELINE, BF16, LLAMA3_8B, QuestSparsity, decode_step, evaluate, evaluate_decode
 from kvroofline.core import attention
 from kvroofline.core.attention import (
+    FIT_COLUMNS,
     UNIFORM,
+    AttentionMix,
     AttentionShape,
+    MixComponent,
     effective_tokens,
     group_range,
     harmonic,
     key_score_noise,
+    load_attention_mix,
     min_alpha_for_missed_mass,
     missed_mass,
+    missed_mass_mix,
     page_top_mass,
     quantization_error,
     sram_hit_fraction,
+    sram_hit_fraction_mix,
     top_k_mass,
+    top_k_mass_mix,
     value_output_noise,
 )
 from kvroofline.dse.attention_report import (
@@ -301,3 +308,120 @@ def test_report_tables_have_expected_shape():
     assert len(rows) == 9
     assert all(len(row) == 8 for row in rows)
     assert len(sram_threshold_rows()) == 12
+
+
+def make_mix(dense_layers=()):
+    parts = (
+        MixComponent(1.0, 0, UNIFORM),
+        MixComponent(1.0, 1, MODERATE),
+        MixComponent(2.0, 2, MODERATE),
+        MixComponent(4.0, 3, CONCENTRATED),
+    )
+    return AttentionMix(parts, frozenset(dense_layers))
+
+
+@pytest.mark.parametrize("shape", FIXTURES)
+def test_mix_of_one_shape_equals_the_shape(shape):
+    mix = AttentionMix.single(shape)
+    context, k = 32768, 1024
+    assert missed_mass_mix(mix, context, k) == pytest.approx(missed_mass(shape, context, k), abs=1e-12)
+    assert top_k_mass_mix(mix, context, k) == pytest.approx(top_k_mass(shape, context, k), abs=1e-12)
+    for held in (0, 500, 5000, 20000):
+        assert sram_hit_fraction_mix(mix, context, held, k) == pytest.approx(
+            sram_hit_fraction(shape, context, held, k), abs=1e-12
+        )
+
+
+def test_mix_averages_are_weighted_means():
+    mix = make_mix()
+    context, k, held = 32768, 1024, 4096
+    weights = [1.0, 1.0, 2.0, 4.0]
+    shapes = [UNIFORM, MODERATE, MODERATE, CONCENTRATED]
+
+    def mean(f):
+        return sum(w * f(s) for w, s in zip(weights, shapes)) / sum(weights)
+
+    assert missed_mass_mix(mix, context, k) == pytest.approx(mean(lambda s: missed_mass(s, context, k)))
+    assert top_k_mass_mix(mix, context, k) == pytest.approx(mean(lambda s: top_k_mass(s, context, k)))
+    assert top_k_mass_mix(mix, context, k) + missed_mass_mix(mix, context, k) == pytest.approx(1.0)
+    assert sram_hit_fraction_mix(mix, context, held, k) == pytest.approx(
+        mean(lambda s: sram_hit_fraction(s, context, held, k))
+    )
+    # Scaling all weights changes nothing; a mix of two equal shapes is that shape.
+    scaled = AttentionMix(tuple(MixComponent(3 * c.weight, c.layer, c.shape) for c in mix.components))
+    assert missed_mass_mix(scaled, context, k) == pytest.approx(missed_mass_mix(mix, context, k))
+
+
+def test_mix_hit_fraction_is_not_the_hit_fraction_of_the_mean_shape():
+    mix = AttentionMix((MixComponent(1.0, None, UNIFORM), MixComponent(1.0, None, CONCENTRATED)))
+    context, k, held = 32768, 1024, 2048
+    mean_alpha = AttentionShape(2, 0.15, 32, 0.15, 0.5)
+    assert sram_hit_fraction_mix(mix, context, held, k) != pytest.approx(sram_hit_fraction(mean_alpha, context, held, k), rel=0.05)
+
+
+def test_dense_layers_are_left_out_of_the_averages():
+    context, k = 32768, 1024
+    mix = make_mix(dense_layers=(0, 1))
+    kept = AttentionMix(tuple(c for c in make_mix().components if c.layer >= 2))
+    assert missed_mass_mix(mix, context, k) == pytest.approx(missed_mass_mix(kept, context, k))
+    assert sram_hit_fraction_mix(mix, context, 4096, k) == pytest.approx(sram_hit_fraction_mix(kept, context, 4096, k))
+    assert missed_mass_mix(mix, context, k) != pytest.approx(missed_mass_mix(make_mix(), context, k))
+    assert mix.with_dense_layers([2]).dense_layers == frozenset({0, 1, 2})
+    # Components with no layer are never dense.
+    assert len(AttentionMix.single(MODERATE).with_dense_layers(range(2)).sparse_components()) == 1
+    with pytest.raises(ValueError):
+        make_mix().with_dense_layers(range(4))
+    with pytest.raises(ValueError):
+        AttentionMix(())
+    with pytest.raises(ValueError):
+        MixComponent(0.0, None, UNIFORM)
+
+
+def test_evaluate_with_a_one_shape_mix_equals_evaluate_with_the_shape():
+    hw = replace(BASELINE, sram_capacity=256 * MiB)
+    for shape in FIXTURES:
+        for context, batch, budget in ((32768, 16, 1024), (131072, 8, 2048)):
+            quest = QuestSparsity(token_budget=budget)
+            step = decode_step(LLAMA3_8B, context, batch, BF16, quest)
+            by_shape = evaluate(step, hw, shape)
+            by_mix = evaluate(step, hw, AttentionMix.single(shape))
+            assert by_mix.sram_kv_bytes == pytest.approx(by_shape.sram_kv_bytes, rel=1e-12)
+            assert by_mix.t_summed == pytest.approx(by_shape.t_summed, rel=1e-12)
+
+
+def test_evaluate_mix_skips_the_steps_dense_layers_and_ignores_dense_steps():
+    hw = replace(BASELINE, sram_capacity=256 * MiB)
+    quest = QuestSparsity(token_budget=1024)  # dense_layers = 2
+    step = decode_step(LLAMA3_8B, 32768, 16, BF16, quest)
+    # The two dense-layer components (uniform) are excluded when evaluating, so the result equals the shape's.
+    mix = AttentionMix(
+        (MixComponent(5.0, 0, UNIFORM), MixComponent(5.0, 1, UNIFORM), MixComponent(1.0, 2, CONCENTRATED))
+    )
+    assert evaluate(step, hw, mix).sram_kv_bytes == pytest.approx(evaluate(step, hw, CONCENTRATED).sram_kv_bytes)
+    dense = decode_step(LLAMA3_8B, 32768, 16, BF16)
+    assert evaluate(dense, hw, mix) == evaluate(dense, hw)
+
+
+def test_evaluate_without_attention_is_still_unchanged_by_the_mix_support():
+    step = decode_step(LLAMA3_8B, 32768, 16, BF16, QuestSparsity(token_budget=1024))
+    assert evaluate(step, BASELINE, None) == evaluate(step, BASELINE)
+
+
+def test_load_attention_mix_from_csv(tmp_path):
+    rows = [
+        ("m", 8192, 0, 0, 4, 0.1, 64, 0.2, 0.5),
+        ("m", 8192, 1, 0, 4, 0.1, 64, 0.2, 0.5),
+        ("m", 8192, 2, 0, 4, 0.3, 64, 0.3, 1.0),
+        ("m", 8192, 2, 1, 4, 0.3, 64, 0.3, 1.0),
+        ("m", 32768, 2, 0, 4, 0.3, 64, 0.3, 1.5),
+        ("other", 8192, 2, 0, 0, 0.0, 0, 0.0, 0.0),
+    ]
+    path = tmp_path / "fits.csv"
+    path.write_text(",".join(FIT_COLUMNS) + "\n" + "\n".join(",".join(map(str, r)) for r in rows) + "\n")
+    mix = load_attention_mix(str(path), "m", 8192, dense_layers=(0, 1))
+    assert len(mix.components) == 4 and mix.dense_layers == frozenset({0, 1})
+    assert mix.components[2].shape == CONCENTRATED
+    assert missed_mass_mix(mix, 8192, 256) == pytest.approx(missed_mass(CONCENTRATED, 8192, 256))
+    assert len(load_attention_mix(str(path), "m", 32768).components) == 1
+    with pytest.raises(ValueError):
+        load_attention_mix(str(path), "m", 65536)
