@@ -62,9 +62,21 @@ layers and heads that share the SRAM; real changes in the hot set lower the
 hit fraction. Selection is at token granularity, whereas Quest reads pages;
 with hot tokens scattered one per page (the page view above), the token-level
 hit fraction is an upper bound on what a page-granular SRAM would serve.
+
+Mix of shapes. Heads differ, so a single shape is an average that hides the
+spread. An AttentionMix is a weighted collection of (share of heads, layer
+index or None, shape). The mix functions average the per-head quantity (missed
+mass, top-k mass, SRAM hit fraction) with the weights, which is what a design
+that serves all heads from one SRAM sees: the hit fraction is averaged over
+heads, not computed for an averaged shape (the quantities are not linear in the
+shape parameters). Layers marked dense are read in full under Quest, so the
+averages leave them out and renormalize the remaining weights. A mix of one
+shape reproduces that shape exactly.
 """
 
+import csv
 import math
+from collections.abc import Iterable
 from dataclasses import dataclass
 from functools import lru_cache
 from statistics import NormalDist
@@ -90,6 +102,50 @@ class AttentionShape:
             raise ValueError("a group has tokens if and only if it has a share")
         if self.s_sink + self.s_recent >= 1:
             raise ValueError("the sink and recent shares must leave mass for the middle tokens")
+
+
+@dataclass(frozen=True)
+class MixComponent:
+    """One group of heads in an AttentionMix: its share of the heads, its layer (None if not tied to a layer) and shape."""
+
+    weight: float
+    layer: int | None
+    shape: AttentionShape
+
+    def __post_init__(self) -> None:
+        if not self.weight > 0:
+            raise ValueError("a component weight must be positive")
+
+
+@dataclass(frozen=True)
+class AttentionMix:
+    """Weighted collection of attention shapes; the weights need not sum to 1 (they are normalized)."""
+
+    components: tuple[MixComponent, ...]
+    dense_layers: frozenset[int] = frozenset()
+
+    def __post_init__(self) -> None:
+        if not self.components:
+            raise ValueError("a mix needs at least one component")
+        object.__setattr__(self, "dense_layers", frozenset(self.dense_layers))
+        if not self.sparse_components():
+            raise ValueError("every component lies in a dense layer")
+
+    @classmethod
+    def single(cls, shape: AttentionShape) -> "AttentionMix":
+        return cls((MixComponent(1.0, None, shape),))
+
+    def with_dense_layers(self, layers: Iterable[int]) -> "AttentionMix":
+        """The same mix with `layers` added to the dense layers."""
+        return AttentionMix(self.components, self.dense_layers | frozenset(layers))
+
+    def sparse_components(self) -> tuple[MixComponent, ...]:
+        return tuple(c for c in self.components if c.layer is None or c.layer not in self.dense_layers)
+
+
+def _mix_average(mix: AttentionMix, per_shape) -> float:
+    parts = mix.sparse_components()
+    return sum(c.weight * per_shape(c.shape) for c in parts) / sum(c.weight for c in parts)
 
 
 # The exact uniform baseline: top-k mass is k / context and N_eff is the context.
@@ -305,6 +361,46 @@ def _expected_reads(shape: AttentionShape, context: int, budget: int, held: int)
     if held <= certain:
         return float(held)
     return certain + lam * max(0.0, top_k_mass(shape, context, held) - certain_mass)
+
+
+def top_k_mass_mix(mix: AttentionMix, context: int, k: int) -> float:
+    """Weighted mean over the sparse (non-dense) heads of `top_k_mass`."""
+    return _mix_average(mix, lambda shape: top_k_mass(shape, context, k))
+
+
+def missed_mass_mix(mix: AttentionMix, context: int, k: int) -> float:
+    """Weighted mean over the sparse (non-dense) heads of `missed_mass`."""
+    return _mix_average(mix, lambda shape: missed_mass(shape, context, k))
+
+
+def sram_hit_fraction_mix(mix: AttentionMix, context: int, sram_tokens: float, budget: int | None = None) -> float:
+    """Weighted mean over the sparse (non-dense) heads of `sram_hit_fraction`."""
+    return _mix_average(mix, lambda shape: sram_hit_fraction(shape, context, sram_tokens, budget))
+
+
+FIT_COLUMNS = ("model", "context", "layer", "head", "n_sink", "s_sink", "n_recent", "s_recent", "alpha")
+
+
+def load_attention_mix(
+    path: str, model: str, context: int, dense_layers: Iterable[int] = ()
+) -> AttentionMix:
+    """AttentionMix from a CSV of fitted per-head parameters, one row per (model, context, layer, head).
+
+    The columns are `FIT_COLUMNS`. The rows of the given model and context are
+    used, each with the same weight (one head, all layers), and the layers in
+    `dense_layers` are marked dense.
+    """
+    components = []
+    with open(path, newline="") as f:
+        for row in csv.DictReader(f):
+            if row["model"] == model and int(row["context"]) == context:
+                shape = AttentionShape(
+                    int(row["n_sink"]), float(row["s_sink"]), int(row["n_recent"]), float(row["s_recent"]), float(row["alpha"])
+                )
+                components.append(MixComponent(1.0, int(row["layer"]), shape))
+    if not components:
+        raise ValueError(f"no rows for model {model!r} and context {context} in {path}")
+    return AttentionMix(tuple(components), frozenset(dense_layers))
 
 
 def group_range(group_size: int, outlier_ratio: float = 1.0) -> float:
