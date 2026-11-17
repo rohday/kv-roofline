@@ -72,8 +72,24 @@ _Avoid_: upper limit, max gain
 The class of workloads in which the same limit binds: weight-traffic-bound (ρ < 1), KV-traffic-bound (ρ ≥ 1 and the workload fits), or capacity-bound (the workload does not fit without KV compression). For a given model and batch size, each regime is an interval of context length.
 _Avoid_: short/medium/long context (except as informal labels for these intervals), zone
 
+**Binding limit**:
+The resource or condition that determines the outcome for a workload: weight traffic, KV traffic, compute, memory capacity, a constraint, or the published accuracy range.
+_Avoid_: bottleneck (except in "bottleneck sequence"), limiting factor, deciding limit
+
+**Bottleneck sequence**:
+The order in which binding limits take over as context length grows, for a given model, batch size and KV format.
+_Avoid_: limit order, regime sequence
+
+**Constraint**:
+A user-specified limit on the designs that may be selected: on-chip area budget, maximum HBM stacks per chip, allowed HBM generations, maximum chip count, power cap per chip, or peak chip compute.
+_Avoid_: budget (except "area budget"), cost
+
+**Speed target**:
+An optional minimum decode speed per request, in tokens per second, that a design must reach to be selected.
+_Avoid_: SLO, latency target, throughput target
+
 **Regime recommendation**:
-One memory configuration per regime that performs closest to the best design across all workloads in the regime, with the KV formats it should support.
+One memory configuration per regime that performs closest to the best design across all workloads in the regime, under given constraints, with the KV formats it should support.
 _Avoid_: best design, optimal configuration
 
 ## Accuracy
