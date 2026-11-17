@@ -3,9 +3,10 @@ from dataclasses import replace
 
 import pytest
 
-from kvroofline.core import BASELINE, BF16, LLAMA3_8B, QuestSparsity, decode_step, evaluate, evaluate_decode
-from kvroofline.core import attention
-from kvroofline.core.attention import (
+from kvroofline.workload import BF16, LLAMA3_8B, QuestSparsity, decode_step
+from kvroofline.memory import BASELINE, evaluate, evaluate_decode
+from kvroofline.workload import attention
+from kvroofline.workload.attention import (
     FIT_COLUMNS,
     UNIFORM,
     AttentionMix,

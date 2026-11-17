@@ -6,17 +6,17 @@ fits on chip. KV accesses are assumed uniform over the cache, so a fraction
 alpha of KV reads is served from SRAM. Weights are always streamed from HBM.
 An optional attention shape, or a mix of shapes averaged over heads, replaces
 the uniform assumption for steps that use Quest sparsity (see
-`kvroofline.core.attention`).
+`kvroofline.workload.attention`).
 """
 
 from dataclasses import dataclass
 
-from kvroofline.core.analytical_decode import DecodeStep, decode_step
-from kvroofline.core.attention import AttentionMix, AttentionShape, sram_hit_fraction, sram_hit_fraction_mix
-from kvroofline.core.hardware import HardwareConfig
-from kvroofline.core.kv_formats import BF16, KVFormat
-from kvroofline.core.model_params import ModelConfig
-from kvroofline.core.sparsity import QuestSparsity
+from kvroofline.workload.analytical_decode import DecodeStep, decode_step
+from kvroofline.workload.attention import AttentionMix, AttentionShape, sram_hit_fraction, sram_hit_fraction_mix
+from kvroofline.memory.hardware import HardwareConfig
+from kvroofline.workload.kv_formats import BF16, KVFormat
+from kvroofline.workload.model_params import ModelConfig
+from kvroofline.workload.sparsity import QuestSparsity
 
 
 @dataclass(frozen=True)

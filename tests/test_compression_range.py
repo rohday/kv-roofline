@@ -1,7 +1,7 @@
 import pytest
 
-from kvroofline.compression_range import EVIDENCE, FAMILIES, LABELS, published_range_label
-from kvroofline.core import BF16, INT2_KIVI, INT4, INT8, LLAMA3_8B, LLAMA3_70B, QuestSparsity
+from kvroofline.evidence.compression_range import EVIDENCE, FAMILIES, LABELS, published_range_label
+from kvroofline.workload import BF16, INT2_KIVI, INT4, INT8, LLAMA3_8B, LLAMA3_70B, QuestSparsity
 from kvroofline.dse import SweepGrid, sweep_workload
 
 K = 1024

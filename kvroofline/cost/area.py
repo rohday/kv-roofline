@@ -2,8 +2,8 @@
 
 from dataclasses import dataclass
 
-from kvroofline.core.hardware import BASELINE, HardwareConfig
-from kvroofline.core.kv_formats import KVFormat
+from kvroofline.memory.hardware import BASELINE, HardwareConfig
+from kvroofline.workload.kv_formats import KVFormat
 from kvroofline.cost.hbm import hbm_config
 from kvroofline.cost.params import NOMINAL, CostParams
 

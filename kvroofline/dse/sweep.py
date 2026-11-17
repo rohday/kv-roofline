@@ -12,13 +12,13 @@ import time
 from dataclasses import replace
 from pathlib import Path
 
-from kvroofline.compression_range import published_range_label
-from kvroofline.core.analytical_decode import decode_step
-from kvroofline.core.hardware import BASELINE, HardwareConfig
-from kvroofline.core.hierarchical_roofline import evaluate
-from kvroofline.core.kv_formats import BF16
-from kvroofline.core.model_params import ModelConfig
-from kvroofline.core.sparsity import QuestSparsity
+from kvroofline.evidence.compression_range import published_range_label
+from kvroofline.workload.analytical_decode import decode_step
+from kvroofline.memory.hardware import BASELINE, HardwareConfig
+from kvroofline.memory.hierarchical_roofline import evaluate
+from kvroofline.workload.kv_formats import BF16
+from kvroofline.workload.model_params import ModelConfig
+from kvroofline.workload.sparsity import QuestSparsity
 from kvroofline.cost.area import added_area
 from kvroofline.cost.energy import step_energy
 from kvroofline.cost.hbm import hbm_config
