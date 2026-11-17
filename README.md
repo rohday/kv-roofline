@@ -4,6 +4,7 @@ An analytical roofline model of LLM decode that compares memory-hierarchy interv
 
 - **Project overview, framing, plan and status:** [`MAIN.md`](MAIN.md)
 - **Results and how to reproduce them:** [`results.md`](results.md)
+- **Terminology:** [`GLOSSARY.md`](GLOSSARY.md)
 
 ## Quick start
 
@@ -30,6 +31,7 @@ python -m kvroofline.dse.attention_report   # attention-model threshold tables
 .
 ├── MAIN.md                      Project overview: problem, framing, deliverables, phases, status
 ├── README.md                    This file: layout, usage, conventions
+├── GLOSSARY.md                  Canonical project terms and the synonyms to avoid
 ├── results.md                   Results, validation and reproduction steps
 ├── problem_statement.txt        Course problem statement
 ├── kv_roofline_project_brief.md Project brief: objectives, technical foundation, success criteria
@@ -81,6 +83,7 @@ python -m kvroofline.dse.attention_report   # attention-model threshold tables
 |---|---|---|
 | [`MAIN.md`](MAIN.md) | Problem, framing, deliverables, phases, results summary, design decisions, open items | The status of a phase, a headline result or a design decision changes |
 | [`docs/phase1-plan.md`](docs/phase1-plan.md) | Detailed plan of the phase in progress | The phase plan changes; replaced by the next phase's plan when the phase ends |
+| [`GLOSSARY.md`](GLOSSARY.md) | One name per concept, with synonyms to avoid | A term is introduced or redefined |
 | [`results.md`](results.md) | All results with the commands that produce them, validation checks, caveats, change log | New results are produced; earlier sections are kept and changes are noted in its log |
 | [`docs/baseline_spec.md`](docs/baseline_spec.md) | Model inputs, parameter values and their sources | A model input or parameter value changes |
 
@@ -91,6 +94,7 @@ python -m kvroofline.dse.attention_report   # attention-model threshold tables
   - Each change is developed on a short-lived branch named `<area>/<topic>`, for example `model/attention-access` or `docs/project-overview`.
   - Each change is merged through a pull request reviewed by the other team member.
 - **Tests.** Every model change comes with tests, and the full suite passes before a pull request is opened. A change that is meant to leave results unchanged must reproduce them exactly.
+- **Terminology.** Code, results and documents use the terms in `GLOSSARY.md`.
 - **Commit messages.** One or two short phrases describing the change.
 - **Parameter values.** Every numeric parameter carries its source in the code or in `docs/baseline_spec.md`. Uncertain parameters have low and high values for the sensitivity analysis.
 - **Generated output.** Generated output is not committed. `results.md` records the numbers and the commands that produce them.

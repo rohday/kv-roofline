@@ -4,7 +4,7 @@
 
 Last updated: 2026-11-17
 
-This document states the problem, the framing of the analysis, the plan of work and the current status. The repository layout and conventions are described in [`README.md`](README.md); detailed results are in [`results.md`](results.md); the plan of the phase in progress is in [`docs/phase1-plan.md`](docs/phase1-plan.md).
+This document states the problem, the framing of the analysis, the plan of work and the current status. The repository layout and conventions are described in [`README.md`](README.md); terms are defined in [`GLOSSARY.md`](GLOSSARY.md); detailed results are in [`results.md`](results.md); the plan of the phase in progress is in [`docs/phase1-plan.md`](docs/phase1-plan.md).
 
 ## 1. Problem statement
 
