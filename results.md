@@ -185,7 +185,7 @@ Each parameter in `SENSITIVITY_RANGES` (`kvroofline/cost/params.py`) was set to 
 
 ### 4.5 Attention concentration (analytical)
 
-This section replaces the uniform-access assumption with a parametric model of how one head distributes attention over the $C$ past tokens (`kvroofline/core/attention.py`). It contains no measurements. The concentration $\alpha$ and the sink and recent-window shares are unknown inputs, treated here as free parameters. Each result is stated as a condition on them: it holds only if the attention concentration is at least a threshold $\alpha^*$. No value of $\alpha$ or of the shares is claimed to describe any real model. The measured concentration will be added when attention has been measured.
+This section replaces the uniform-access assumption with a parametric model of how one head distributes attention over the $C$ past tokens (`kvroofline/workload/attention.py`). It contains no measurements. The concentration $\alpha$ and the sink and recent-window shares are unknown inputs, treated here as free parameters. Each result is stated as a condition on them: it holds only if the attention concentration is at least a threshold $\alpha^*$. No value of $\alpha$ or of the shares is claimed to describe any real model. The measured concentration will be added when attention has been measured.
 
 **Model.** The first $n_{\text{sink}}$ tokens share a fixed mass $s_{\text{sink}}$ and the last $n_{\text{recent}}$ tokens share a fixed mass $s_{\text{recent}}$, each uniformly. The remaining $M = C - n_{\text{sink}} - n_{\text{recent}}$ middle tokens share the rest, with the weight of the token of rank $r$ (by weight) given by a power law:
 

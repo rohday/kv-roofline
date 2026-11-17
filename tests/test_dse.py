@@ -3,7 +3,8 @@ from dataclasses import replace
 
 import pytest
 
-from kvroofline.core import BASELINE, BF16, INT2_KIVI, LLAMA3_8B, LLAMA3_70B, evaluate_decode
+from kvroofline.workload import BF16, INT2_KIVI, LLAMA3_8B, LLAMA3_70B
+from kvroofline.memory import BASELINE, evaluate_decode
 from kvroofline.cost.params import NOMINAL
 from kvroofline.dse import DEFAULT_GRID, SweepGrid, best_under_budget, pareto_front, run, sweep_workload, winning_class
 from kvroofline.dse.sensitivity import compare, selections

@@ -2,21 +2,18 @@ from dataclasses import replace
 
 import pytest
 
-from kvroofline.core import (
-    BASELINE,
+from kvroofline.workload import (
     BF16,
-    H100_SXM,
     INT2_KIVI,
     INT4,
     LLAMA3_8B,
     LLAMA3_70B,
     QuestSparsity,
     decode_step,
-    evaluate,
-    evaluate_decode,
     flat_roofline_time,
     hbm_capacity_context,
 )
+from kvroofline.memory import BASELINE, H100_SXM, evaluate, evaluate_decode
 
 MiB = 2**20
 GiB = 2**30

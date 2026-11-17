@@ -1,6 +1,6 @@
 import pytest
 
-from kvroofline.core import BF16, INT2_KIVI, INT4, INT8, LLAMA3_8B, LLAMA3_70B, QuestSparsity
+from kvroofline.workload import BF16, INT2_KIVI, INT4, INT8, LLAMA3_8B, LLAMA3_70B, QuestSparsity
 
 KiB = 2**10
 GiB = 2**30

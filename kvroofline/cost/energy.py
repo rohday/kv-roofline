@@ -3,8 +3,8 @@
 import math
 from dataclasses import dataclass
 
-from kvroofline.core.hardware import HardwareConfig
-from kvroofline.core.hierarchical_roofline import RooflineResult
+from kvroofline.memory.hardware import HardwareConfig
+from kvroofline.memory.hierarchical_roofline import RooflineResult
 from kvroofline.cost.hbm import hbm_config
 from kvroofline.cost.params import NOMINAL, CostParams
 

@@ -2,7 +2,8 @@ from dataclasses import replace
 
 import pytest
 
-from kvroofline.core import BASELINE, BF16, INT2_KIVI, LLAMA3_8B, LLAMA3_70B, evaluate_decode
+from kvroofline.workload import BF16, INT2_KIVI, LLAMA3_8B, LLAMA3_70B
+from kvroofline.memory import BASELINE, evaluate_decode
 from kvroofline.cost import (
     NOMINAL,
     SENSITIVITY_RANGES,

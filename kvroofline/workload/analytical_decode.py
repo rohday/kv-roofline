@@ -6,9 +6,9 @@ from HBM. The SRAM tier is added in the hierarchy module.
 
 from dataclasses import dataclass
 
-from kvroofline.core.kv_formats import BF16, FULL_PRECISION_BYTES, KVFormat
-from kvroofline.core.model_params import ModelConfig
-from kvroofline.core.sparsity import QuestSparsity
+from kvroofline.workload.kv_formats import BF16, FULL_PRECISION_BYTES, KVFormat
+from kvroofline.workload.model_params import ModelConfig
+from kvroofline.workload.sparsity import QuestSparsity
 
 
 @dataclass(frozen=True)

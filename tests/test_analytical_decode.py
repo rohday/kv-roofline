@@ -2,7 +2,7 @@ from dataclasses import replace
 
 import pytest
 
-from kvroofline.core import (
+from kvroofline.workload import (
     BF16,
     INT2_KIVI,
     INT4,

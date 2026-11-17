@@ -7,8 +7,8 @@ interventions being compared.
 
 from dataclasses import dataclass
 
-from kvroofline.core.kv_formats import BF16, INT2_KIVI, INT4, INT8, KVFormat
-from kvroofline.core.model_params import LLAMA3_8B, LLAMA3_70B, ModelConfig
+from kvroofline.workload.kv_formats import BF16, INT2_KIVI, INT4, INT8, KVFormat
+from kvroofline.workload.model_params import LLAMA3_8B, LLAMA3_70B, ModelConfig
 
 
 @dataclass(frozen=True)

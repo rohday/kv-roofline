@@ -1,7 +1,7 @@
 """Threshold tables for the analytical attention model (no measurements).
 
 The power-law exponent alpha and the sink and recent-window shares of
-`kvroofline.core.attention` are unknown inputs. This script reports the
+`kvroofline.workload.attention` are unknown inputs. This script reports the
 condition on alpha under which a result holds, for a few settings of the shares:
 the smallest alpha at which a token budget misses at most 1% or 5% of the
 attention, and the smallest alpha at which 1 GiB of SRAM gives at least 2% or
@@ -12,7 +12,7 @@ attention, and the smallest alpha at which 1 GiB of SRAM gives at least 2% or
 
 from dataclasses import replace
 
-from kvroofline.core.attention import (
+from kvroofline.workload.attention import (
     UNIFORM,
     AttentionShape,
     effective_tokens,
@@ -21,11 +21,11 @@ from kvroofline.core.attention import (
     missed_mass,
     value_output_noise,
 )
-from kvroofline.core.hardware import BASELINE
-from kvroofline.core.hierarchical_roofline import evaluate_decode
-from kvroofline.core.kv_formats import BF16, INT2_KIVI, INT4, INT8
-from kvroofline.core.model_params import LLAMA3_8B
-from kvroofline.core.sparsity import QuestSparsity
+from kvroofline.memory.hardware import BASELINE
+from kvroofline.memory.hierarchical_roofline import evaluate_decode
+from kvroofline.workload.kv_formats import BF16, INT2_KIVI, INT4, INT8
+from kvroofline.workload.model_params import LLAMA3_8B
+from kvroofline.workload.sparsity import QuestSparsity
 from kvroofline.dse.grid import DEFAULT_GRID
 
 MiB = 2**20

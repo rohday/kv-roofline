@@ -59,8 +59,8 @@ and RetrievalAttention-2640 at 128K (0.80).
 from dataclasses import dataclass
 from typing import NamedTuple
 
-from kvroofline.core.kv_formats import KVFormat
-from kvroofline.core.sparsity import QuestSparsity
+from kvroofline.workload.kv_formats import KVFormat
+from kvroofline.workload.sparsity import QuestSparsity
 
 FAMILIES = ("llama-like", "qwen-like")
 DEFAULT_FAMILY = "llama-like"
