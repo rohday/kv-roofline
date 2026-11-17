@@ -7,9 +7,14 @@ alpha of KV reads is served from SRAM. Weights are always streamed from HBM.
 An optional attention shape, or a mix of shapes averaged over heads, replaces
 the uniform assumption for steps that use Quest sparsity (see
 `kvroofline.workload.attention`).
+
+With `HardwareConfig.n_chips` greater than one, the HBM capacity, HBM
+bandwidth, SRAM capacity, SRAM bandwidth and peak compute of the step are the
+per-chip values times the chip count. Communication between chips is not
+modelled, so multi-chip times are lower bounds and speeds are upper bounds.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from kvroofline.workload.analytical_decode import DecodeStep, decode_step
 from kvroofline.workload.attention import AttentionMix, AttentionShape, sram_hit_fraction, sram_hit_fraction_mix
@@ -87,11 +92,32 @@ def _sparse_sram_share(step: DecodeStep, attention: AttentionShape | AttentionMi
     return sram / (dense + sparse * layer_fraction)
 
 
+def fits_in_hbm(step: DecodeStep, hw: HardwareConfig) -> bool:
+    """Weights and KV cache fit in the HBM of all `hw.n_chips` chips."""
+    # The SRAM holds a copy of part of the cache, so HBM must still hold all of it.
+    return step.weight_bytes + step.kv_footprint_bytes <= hw.hbm_capacity * hw.n_chips
+
+
+def chips_needed(step: DecodeStep, hw: HardwareConfig, max_chips: int) -> int | None:
+    """Smallest power-of-two chip count up to `max_chips` whose HBM holds the step, or None if none does.
+
+    Chip counts are powers of two because tensor parallelism splits the attention
+    heads evenly across chips.
+    """
+    n = 1
+    while n <= max_chips:
+        if fits_in_hbm(step, replace(hw, n_chips=n)):
+            return n
+        n *= 2
+    return None
+
+
 def evaluate(
     step: DecodeStep, hw: HardwareConfig, attention: AttentionShape | AttentionMix | None = None
 ) -> RooflineResult:
     footprint = step.kv_footprint_bytes
-    alpha = 1.0 if footprint == 0 else min(1.0, hw.sram_capacity / footprint)
+    n = hw.n_chips
+    alpha = 1.0 if footprint == 0 else min(1.0, hw.sram_capacity * n / footprint)
     share = alpha if attention is None or step.sparsity is None else _sparse_sram_share(step, attention, alpha)
     sram_kv = share * step.kv_traffic_bytes
     hbm_kv = step.kv_traffic_bytes - sram_kv
@@ -101,12 +127,11 @@ def evaluate(
         sram_resident_fraction=alpha,
         sram_kv_bytes=sram_kv,
         hbm_kv_bytes=hbm_kv,
-        t_compute=step.flops / hw.peak_flops,
-        t_sram=sram_kv / hw.sram_bandwidth,
-        t_hbm=(step.weight_bytes + hbm_kv) / hw.hbm_bandwidth,
+        t_compute=step.flops / (hw.peak_flops * n),
+        t_sram=sram_kv / (hw.sram_bandwidth * n),
+        t_hbm=(step.weight_bytes + hbm_kv) / (hw.hbm_bandwidth * n),
         efficiency=hw.efficiency,
-        # The SRAM holds a copy of part of the cache, so HBM must still hold all of it.
-        feasible=step.weight_bytes + footprint <= hw.hbm_capacity,
+        feasible=fits_in_hbm(step, hw),
     )
 
 

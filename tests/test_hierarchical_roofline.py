@@ -13,7 +13,7 @@ from kvroofline.workload import (
     flat_roofline_time,
     hbm_capacity_context,
 )
-from kvroofline.memory import BASELINE, H100_SXM, evaluate, evaluate_decode
+from kvroofline.memory import BASELINE, H100_SXM, chips_needed, evaluate, evaluate_decode, fits_in_hbm
 
 MiB = 2**20
 GiB = 2**30
@@ -131,3 +131,95 @@ def test_sram_hits_raise_hbm_arithmetic_intensity():
     with_sram = evaluate(step, replace(BASELINE, sram_capacity=1 * GiB))
     assert with_sram.arithmetic_intensity > without.arithmetic_intensity
     assert without.arithmetic_intensity == pytest.approx(step.arithmetic_intensity)
+
+
+# --- More than one chip: ideal scaling, no communication ---
+
+
+def test_one_chip_is_the_default():
+    assert BASELINE.n_chips == 1
+
+
+@pytest.mark.parametrize(
+    "kv_format, max_chips, expected",
+    [
+        (BF16, 8, 2),  # Llama-3-8B, 32K, batch 64: weights plus 275 GB of BF16 KV cache
+        (BF16, 1, None),
+        (INT2_KIVI, 8, 1),
+    ],
+)
+def test_chips_needed_is_the_smallest_count_that_fits(kv_format, max_chips, expected):
+    step = decode_step(LLAMA3_8B, 32768, 64, kv_format)
+    assert chips_needed(step, BASELINE, max_chips) == expected
+    if expected is not None and expected > 1:
+        assert not fits_in_hbm(step, replace(BASELINE, n_chips=expected - 1))
+    if expected is not None:
+        assert fits_in_hbm(step, replace(BASELINE, n_chips=expected))
+
+
+def test_chips_needed_rounds_up_to_a_power_of_two():
+    # Llama-3-8B, 64K, batch 64, BF16: about 566 GB, which three chips would hold; four are used.
+    step = decode_step(LLAMA3_8B, 65536, 64)
+    assert fits_in_hbm(step, replace(BASELINE, n_chips=3))
+    assert chips_needed(step, BASELINE, 8) == 4
+    assert chips_needed(step, BASELINE, 3) is None
+
+
+def test_chips_needed_is_none_beyond_the_maximum():
+    # Llama-3-70B, 256K, batch 16, BF16: needs 8 chips, so 7 are not enough.
+    step = decode_step(LLAMA3_70B, 262144, 16)
+    assert chips_needed(step, BASELINE, 8) == 8
+    assert chips_needed(step, BASELINE, 7) is None
+    # Llama-3-8B, 64K, batch 256, BF16: 2.2 TB of KV cache, more than the 1.5 TB of 8 chips.
+    assert chips_needed(decode_step(LLAMA3_8B, 65536, 256), BASELINE, 8) is None
+
+
+def test_feasibility_uses_the_capacity_of_all_chips():
+    step = decode_step(LLAMA3_8B, 32768, 64)
+    assert not evaluate(step, BASELINE).feasible
+    assert evaluate(step, replace(BASELINE, n_chips=2)).feasible
+
+
+def test_two_chips_take_the_time_of_one_chip_with_half_the_bytes_and_flops():
+    hw = replace(BASELINE, sram_capacity=256 * MiB)
+    step = decode_step(LLAMA3_8B, 32768, 64, INT2_KIVI, QuestSparsity(token_budget=2048))
+    half = replace(
+        step,
+        flops_dense=step.flops_dense / 2,
+        flops_attn=step.flops_attn / 2,
+        ops_dequant=step.ops_dequant / 2,
+        weight_bytes=step.weight_bytes / 2,
+        kv_footprint_bytes=step.kv_footprint_bytes / 2,
+        kv_traffic_bytes=step.kv_traffic_bytes / 2,
+    )
+    two = evaluate(step, replace(hw, n_chips=2))
+    one = evaluate(half, hw)
+    for field in ("t_compute", "t_sram", "t_hbm", "t_summed", "t_overlapped", "sram_resident_fraction"):
+        assert getattr(two, field) == pytest.approx(getattr(one, field))
+    assert two.limiter == one.limiter
+
+
+def test_n_chips_scale_every_resource_by_n():
+    step = decode_step(LLAMA3_8B, 32768, 16)
+    hw = replace(BASELINE, sram_capacity=256 * MiB)
+    big = replace(
+        hw,
+        n_chips=1,
+        peak_flops=3 * hw.peak_flops,
+        hbm_bandwidth=3 * hw.hbm_bandwidth,
+        hbm_capacity=3 * hw.hbm_capacity,
+        sram_capacity=3 * hw.sram_capacity,
+        sram_bandwidth=3 * hw.sram_bandwidth,
+    )
+    three, single = evaluate(step, replace(hw, n_chips=3)), evaluate(step, big)
+    for field in ("t_compute", "t_sram", "t_hbm", "t_summed", "sram_resident_fraction", "sram_kv_bytes", "hbm_kv_bytes"):
+        assert getattr(three, field) == pytest.approx(getattr(single, field))
+    assert three.feasible == single.feasible
+
+
+def test_compute_bound_step_scales_with_chips():
+    step = decode_step(LLAMA3_70B, 128, 1024)
+    one = evaluate(step, BASELINE)
+    two = evaluate(step, replace(BASELINE, n_chips=2))
+    assert one.limiter == two.limiter == "compute"
+    assert two.t_summed == pytest.approx(one.t_summed / 2)

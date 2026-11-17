@@ -44,19 +44,19 @@ Phase 1 should answer the following questions with formulas rather than sweep lo
 | n | Number of chips |
 | R | Ridge point = P / BW (295 FLOP/B on the baseline) |
 | I_kv | Arithmetic intensity of KV attention = (query heads ÷ KV heads) / s, in FLOP per byte (4 for 8B and 8 for 70B in BF16) |
-| Cap | HBM capacity per chip (192 GB on the baseline; set by stack count and generation in the extended sweep) |
+| Cap | HBM capacity per chip (192 GB, fixed) |
 
 Llama-3-8B: b = 2 · 32 · 8 · 128 · 2 B = 128 KiB, W ≈ 16.1 GB.
 Llama-3-70B: b = 2 · 80 · 8 · 128 · 2 B = 320 KiB, W ≈ 141 GB.
 
 ## 3. Sweep extension
 
-The current sweep stops at 6 TB/s of HBM bandwidth (six HBM3E stacks), fixes HBM capacity at 192 GB, and evaluates a single chip. These choices set several existing results, notably the 1.8× gain of higher HBM bandwidth. Before the derivations, the sweep is extended:
+The current sweep stops at 6 TB/s of HBM bandwidth (six HBM3E stacks) and evaluates a single chip. These choices set several existing results, notably the 1.8× gain of higher HBM bandwidth. Before the derivations, the sweep is extended:
 
 1. **HBM bandwidth up to the physical limit.** Up to six stacks per chip (the existing die-edge limit) of HBM3, HBM3E or HBM4, reaching 12 TB/s with HBM4.
-2. **HBM capacity tied to stacks.** Capacity follows the same stack count and generation as bandwidth: stacks × capacity per stack, with stack height as an option. Capacity per stack is taken from vendor and JEDEC sources.
+2. **HBM capacity stays fixed** at 192 GB per chip, the project baseline. Tying capacity to the stack count would give 80 GB for the five HBM3 stacks of an H100, which no longer holds Llama-3-70B in BF16 and would change every existing result. Total capacity therefore varies only through the number of chips.
 3. **Peak compute as an input.** The ridge point then follows the chip chosen.
-4. **More than one chip.** A workload that does not fit on one chip uses the smallest number of chips n that fits, up to the user's maximum. Capacity, bandwidth and compute scale by n. Communication between chips is not modelled, so multi-chip speeds are upper bounds and are labelled as such.
+4. **More than one chip.** A workload that does not fit on one chip uses the smallest power-of-two number of chips n (1, 2, 4 or 8) that fits, up to the user's maximum; powers of two match how tensor parallelism splits the attention heads. Capacity, bandwidth and compute scale by n. Communication between chips is not modelled, so multi-chip speeds are upper bounds and are labelled as such.
 
 **Check.** All results inside the range of the current sweep must be reproduced exactly, and the existing tests must pass.
 
@@ -202,7 +202,7 @@ For each model and batch size, each regime is an interval of context length boun
 - a power cap per chip;
 - the peak compute of the chip.
 
-Capacity follows from stacks and generation and is not a separate input.
+Capacity per chip is fixed at 192 GB and is not a separate input.
 
 **Speed target.** Optionally, a minimum decode speed per request in tokens per second. Designs and batch sizes below it are excluded. A workload with no remaining design is shown as "target not reachable", with the limit that blocks it. The target is off by default.
 
@@ -227,7 +227,7 @@ Capacity follows from stacks and generation and is not a separate input.
 
 ## 6. Deliverables
 
-1. **Sweep extension.** HBM bandwidth to the physical limit, capacity tied to stacks, peak compute as an input, and multi-chip workloads (Section 3).
+1. **Sweep extension.** HBM bandwidth to the physical limit, peak compute as an input, and multi-chip workloads (Section 3).
 2. **Derivation note.** The expressions of Section 4 with their assumptions. Once checked, it becomes a section of `results.md` in the repository.
 3. **Code.** A new package `kvroofline/analysis/` that computes the ratios, boundaries and ceilings for any model configuration and design, and the selection under constraints, with tests that compare it to the existing model.
 4. **Verification report.** Results of Section 5: exactness, attributed departures, collapse spread, ceiling margins, boundary agreement.
@@ -251,7 +251,6 @@ Capacity follows from stacks and generation and is not a separate input.
 
 - How f is defined for Quest in the closed form: the budget fraction alone, or including dense layers and page metadata.
 - Whether the improvement per mm² uses finite differences on the sweep grid or analytical derivatives.
-- Capacity per HBM stack and available stack heights per generation, to be sourced.
 - How the power cap is applied: to average power from the existing energy model, or to a peak estimate.
 
 Settled during planning: attention FLOPs stay in the step intensity, because at long context they exceed weight FLOPs (for Llama-3-8B at 128K, by a factor of about 17).

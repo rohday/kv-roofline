@@ -15,7 +15,8 @@ python -m venv .venv
 source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 pytest                           # full test suite
-python -m kvroofline.dse         # full sweep (about 180,000 designs, a few seconds)
+python -m kvroofline.dse         # extended sweep (about 290,000 designs, a few seconds)
+python -m kvroofline.dse --grid original   # grid of the first sweep (about 180,000 designs)
 ```
 
 The sweep writes `results/sweep.csv` and `results/best_by_budget.csv`. Further analyses:

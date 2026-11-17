@@ -126,7 +126,7 @@ The regime map then gives the best design and the binding limit for every worklo
 | Phase | Content | Status |
 |---|---|---|
 | 0. Baseline model and sweep | Decode model, two-tier roofline, cost model, sweep, energy per token, accuracy range, attention model | Done |
-| 1. Governing ratios, ceilings and regime maps under constraints | Sweep extended to the physical HBM limits, capacity and multiple chips; closed-form ratios, boundaries, ceilings, bottleneck sequence and improvement per mm² and per W, checked against the sweep; regime maps under user-specified constraints | Next; [`docs/phase1-plan.md`](docs/phase1-plan.md) |
+| 1. Governing ratios, ceilings and regime maps under constraints | Sweep extended to the physical HBM bandwidth limit and to multiple chips; closed-form ratios, boundaries, ceilings, bottleneck sequence and improvement per mm² and per W, checked against the sweep; regime maps under user-specified constraints | Next; [`docs/phase1-plan.md`](docs/phase1-plan.md) |
 | 2. Model breadth | Model sizes from 1B to 405B; dense GQA, MHA, MLA, MoE and sliding-window models as points and moves on the map | Planned; extends the problem statement |
 | 3. KV requirements and technology fit | Requirement specification; memory-technology layer with three tiers and the seven measures | Planned; extends the problem statement |
 | 4. Calibration | Measured decode efficiency, per-head attention statistics and KV bit-error tolerance on small models | Planned |
@@ -169,8 +169,8 @@ All speed results assume ideal hardware efficiency (η = 1) and are model predic
 | Attention-model results are stated as thresholds on α, not as presets | Measured concentration varies widely between heads and layers |
 | Ratios and moves first, technology fit second; figures chosen after results exist | Each result should explain the next question rather than add breadth |
 | Recommendations are conditional on user-specified constraints (area budget, HBM stacks and generations, chip count, power cap, peak compute, optional speed target); dollar cost is not modelled | Physical limits can be sourced; prices cannot |
-| HBM capacity is tied to the stack count and generation that set bandwidth | Keeps every memory configuration physically realizable |
-| A workload that does not fit on one chip uses the smallest chip count that fits, with ideal scaling and no communication model; winners are never chosen across different chip counts | Answers whether to compress or add a chip without comparing unlike systems |
+| HBM capacity stays fixed at 192 GB per chip; total capacity varies only through the chip count | Tying capacity to stacks would make the H100 baseline 80 GB and change every existing result |
+| A workload that does not fit on one chip uses the smallest power-of-two chip count that fits, with ideal scaling and no communication model; winners are never chosen across different chip counts | Answers whether to compress or add a chip without comparing unlike systems |
 | Improvement per mm² and per W is reported per intervention but not used to select designs | Without a cost input it would favour arbitrarily small changes |
 | Phase 3: three tiers (on-chip, main, optional capacity tier) | Covers offloading of cold KV and inactive experts |
 | Phase 3 placement: hot KV may go on chip; cold KV and inactive experts may go to the capacity tier; dense-model weights stay in main memory | Keeps the design space traceable |

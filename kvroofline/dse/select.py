@@ -1,7 +1,9 @@
 """Choose designs from sweep rows (baseline spec, Section 8.3).
 
-All functions take the rows of one workload and one SRAM-bandwidth scenario,
-as produced by `sweep_workload`.
+All functions take the rows of one workload, one SRAM-bandwidth scenario and
+one peak compute, as produced by `sweep_workload`. Only designs that fit on one
+chip are considered: designs with different chip counts are never ranked
+against each other, so rows with more than one chip are ignored.
 """
 
 CLASSES = ("kv", "sram", "hbm")
@@ -18,7 +20,7 @@ def _rank(row: dict, objective: str) -> tuple[float, float]:
 
 
 def _allowed(row: dict, classes: tuple[str, ...], include_downgrades: bool) -> bool:
-    if not row["feasible"] or (row["downgrade"] and not include_downgrades):
+    if not (row["feasible"] and row["fits_one_chip"]) or (row["downgrade"] and not include_downgrades):
         return False
     used = () if row["interventions"] == "none" else row["interventions"].split("+")
     return all(c in classes for c in used)
@@ -66,8 +68,8 @@ def winning_class(
 
 
 def pareto_front(rows: list[dict], cost: str = "added_area_mm2", value: str = "throughput") -> list[dict]:
-    """Feasible designs not dominated in (lower `cost`, higher `value`), sorted by cost."""
-    feasible = sorted((r for r in rows if r["feasible"]), key=lambda r: (r[cost], -r[value]))
+    """Feasible single-chip designs not dominated in (lower `cost`, higher `value`), sorted by cost."""
+    feasible = sorted((r for r in rows if r["feasible"] and r["fits_one_chip"]), key=lambda r: (r[cost], -r[value]))
     front, best_value = [], float("-inf")
     for r in feasible:
         if r[value] > best_value:

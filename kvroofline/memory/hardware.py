@@ -10,6 +10,13 @@ L2_NON_KV_SHARE = 0.25
 
 @dataclass(frozen=True)
 class HardwareConfig:
+    """One chip, used `n_chips` times.
+
+    All capacities, bandwidths and the peak compute are per chip. `evaluate`
+    scales them by `n_chips` (ideal scaling: communication between chips is not
+    modelled), while the cost model reads the per-chip values.
+    """
+
     name: str
     peak_flops: float  # FLOP/s
     hbm_bandwidth: float  # B/s
@@ -17,6 +24,7 @@ class HardwareConfig:
     sram_capacity: float  # B available to the KV cache
     sram_bandwidth: float  # B/s
     efficiency: float = 1.0  # eta: achieved fraction of the roofline bound; calibrated in validation
+    n_chips: int = 1
 
 
 # Real H100 SXM (80 GB), used for validation with Llama-3-8B.

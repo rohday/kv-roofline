@@ -199,3 +199,30 @@ def test_hbm_read_energy_scale_scales_hbm_terms_only():
     high, _ = _energy(LLAMA3_8B, 8192, 4, params=replace(NOMINAL, hbm_read_energy_scale=1.5))
     assert high.hbm_read == pytest.approx(1.5 * base.hbm_read)
     assert high.compute == base.compute
+
+
+# --- More than one chip: static terms scale with the chip count, per-byte and per-FLOP energy do not ---
+
+
+def test_chip_count_scales_static_terms_only():
+    hw1 = replace(BASELINE, sram_capacity=256 * MiB)
+    hw2 = replace(hw1, n_chips=2)
+    e1, _ = _energy(LLAMA3_8B, 32768, 64, hw=hw1, fmt=INT2_KIVI)
+    e2, r2 = _energy(LLAMA3_8B, 32768, 64, hw=hw2, fmt=INT2_KIVI)
+    t = r2.t_summed
+    assert e2.hbm_background == pytest.approx(NOMINAL.hbm_bg_w_per_gib * 2 * 192e9 / GiB * t)
+    assert e2.sram_leakage == pytest.approx(NOMINAL.sram_leak_w_per_gib * 2 * 256 * MiB / GiB * t)
+    assert e2.hbm_read_weights == e1.hbm_read_weights  # same bytes at the same energy per byte
+    assert e2.compute == e1.compute
+    assert e2.dequant == e1.dequant
+    assert e2.power == pytest.approx(e2.total / t)
+
+
+def test_chip_count_does_not_change_per_chip_area_or_generation():
+    hw = replace(BASELINE, hbm_bandwidth=10e12, sram_capacity=256 * MiB)
+    assert added_area(replace(hw, n_chips=4), INT2_KIVI) == added_area(hw, INT2_KIVI)
+    # The energy per byte follows the per-chip bandwidth, so 4 chips at 10 TB/s each stay on HBM4.
+    e1, r1 = _energy(LLAMA3_8B, 8192, 1, hw=hw)
+    e4, r4 = _energy(LLAMA3_8B, 8192, 1, hw=replace(hw, n_chips=4))
+    assert e4.hbm_read_weights == e1.hbm_read_weights
+    assert e4.hbm_read_weights == pytest.approx(8 * r4.step.weight_bytes * 2.2e-12)

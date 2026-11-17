@@ -5,7 +5,7 @@ held fixed while designs are compared; the remaining axes are the
 interventions being compared.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from kvroofline.workload.kv_formats import BF16, INT2_KIVI, INT4, INT8, KVFormat
 from kvroofline.workload.model_params import LLAMA3_8B, LLAMA3_70B, ModelConfig
@@ -27,10 +27,16 @@ class SweepGrid:
     sram_mib: tuple[float, ...] = (32, 37.5, 64, 128, 256, 512, 1024)  # 37.5 = baseline
     hbm_bandwidths: tuple[float, ...] = (1.5e12, 2.5e12, 3.35e12, 4.8e12, 6.0e12)
 
+    # Chip: peak compute per chip (FLOP/s; default is the baseline's) and the largest number of chips
+    # a design may use. A design that does not fit on one chip uses the smallest chip count that fits.
+    peak_flops: tuple[float, ...] = (989e12,)
+    max_chips: int = 1
+
     @property
     def designs_per_workload(self) -> int:
         return (
             len(self.sram_bandwidths)
+            * len(self.peak_flops)
             * len(self.kv_formats)
             * len(self.sparsity_budgets)
             * len(self.sram_mib)
@@ -42,6 +48,10 @@ class SweepGrid:
         return len(self.models) * len(self.contexts) * len(self.batches) * self.designs_per_workload
 
 
+# The grid of the first sweep: HBM bandwidth up to 6 TB/s, one chip, baseline peak compute.
 DEFAULT_GRID = SweepGrid()
+
+# HBM bandwidth up to the stack limit (6 HBM4 stacks give 12 TB/s) and up to 8 chips, one node.
+EXTENDED_GRID = replace(DEFAULT_GRID, hbm_bandwidths=(*DEFAULT_GRID.hbm_bandwidths, 8e12, 10e12, 12e12), max_chips=8)
 
 AREA_BUDGETS_MM2 = (50.0, 100.0, 200.0, 400.0)  # D5
