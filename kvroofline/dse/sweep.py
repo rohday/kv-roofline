@@ -2,15 +2,17 @@
 
 Run from the repository root:
 
-    python -m kvroofline.dse                   # extended grid (HBM to 12 TB/s, up to 8 chips), writes results/
-    python -m kvroofline.dse --grid original   # grid of the first sweep (HBM to 6 TB/s, one chip)
+    python -m kvroofline.dse                   # extended grid (HBM to 12 TB/s), one chip, writes results/
+    python -m kvroofline.dse --chips 2         # the same designs on exactly 2 chips
+    python -m kvroofline.dse --grid original   # grid of the first sweep (HBM to 6 TB/s)
     python -m kvroofline.dse --help
 
 Sweep columns: SRAM bandwidth, HBM bandwidth, HBM stacks and peak compute are per chip, as are
 SRAM size and added area. Throughput, step time and power are for the design on all `n_chips` chips.
-A design that does not fit on one chip uses the smallest chip count that fits, up to the grid's
-`max_chips` (`fits_one_chip` is False). A design that does not fit even then is evaluated on one
-chip and has `feasible` False. Selection ignores designs with more than one chip.
+Every design of a sweep is evaluated on exactly the grid's `n_chips` chips (a fixed system size, not a
+maximum); a design whose weights and KV cache do not fit in the HBM of those chips has `feasible` False.
+Sweeps with different chip counts are never combined, so a selection never ranks designs of different
+chip counts.
 """
 
 import argparse
@@ -23,30 +25,43 @@ from pathlib import Path
 from kvroofline.evidence.compression_range import published_range_label
 from kvroofline.workload.analytical_decode import decode_step
 from kvroofline.memory.hardware import BASELINE, HardwareConfig
-from kvroofline.memory.hierarchical_roofline import chips_needed, evaluate
+from kvroofline.memory.hierarchical_roofline import evaluate
 from kvroofline.workload.kv_formats import BF16
 from kvroofline.workload.model_params import ModelConfig
 from kvroofline.workload.sparsity import QuestSparsity
 from kvroofline.cost.area import added_area
 from kvroofline.cost.energy import step_energy
-from kvroofline.cost.hbm import hbm_config
+from kvroofline.cost.hbm import BASELINE_HBM, HBMConfig
 from kvroofline.cost.params import NOMINAL, CostParams
-from kvroofline.dse.grid import AREA_BUDGETS_MM2, DEFAULT_GRID, EXTENDED_GRID, SweepGrid
+from kvroofline.dse.grid import AREA_BUDGETS_MM2, CHIP_COUNTS, DEFAULT_GRID, EXTENDED_GRID, SweepGrid
 from kvroofline.dse.select import CLASSES, OBJECTIVES, best_under_budget, winning_class
 
 MiB = 2**20
 
 
 def _interventions(
-    kv_format_name: str, sparsity_budget: int | None, sram_mib: float, hbm_bw: float, baseline: HardwareConfig
+    kv_format_name: str,
+    sparsity_budget: int | None,
+    sram_mib: float,
+    hbm_bw: float,
+    hbm: HBMConfig,
+    explicit_configs: bool,
+    baseline: HardwareConfig,
 ) -> tuple[str, bool]:
-    """Intervention classes used by a design, and whether any knob is below the baseline."""
+    """Intervention classes used by a design, and whether any knob is below the baseline.
+
+    On a grid of target bandwidths, higher HBM bandwidth is a bandwidth above the baseline's, and a lower bandwidth
+    is only a downgrade. On a grid of explicit configurations, every configuration other than the baseline's five
+    HBM3 stacks is an HBM intervention (a lower bandwidth is both an intervention and a downgrade), so that a design
+    on fewer stacks, or of another generation at lower bandwidth, is not classified by its bandwidth alone.
+    """
     used = []
     if kv_format_name != BF16.name or sparsity_budget is not None:
         used.append("kv")
     if sram_mib * MiB > baseline.sram_capacity:
         used.append("sram")
-    if hbm_bw > baseline.hbm_bandwidth:
+    higher_hbm = hbm != BASELINE_HBM if explicit_configs else hbm_bw > baseline.hbm_bandwidth
+    if higher_hbm:
         used.append("hbm")
     downgrade = sram_mib * MiB < baseline.sram_capacity or hbm_bw < baseline.hbm_bandwidth
     return "+".join(used) or "none", downgrade
@@ -67,12 +82,10 @@ def sweep_workload(
             sparsity = None if budget is None else QuestSparsity(token_budget=budget)
             step = decode_step(model, context, batch, kv_format, sparsity)
             published_range = published_range_label(kv_format, sparsity, context)
-            # HBM capacity is the baseline's in every design, so the chip count depends on the step alone.
-            fit_chips = chips_needed(step, baseline, grid.max_chips)
-            n_chips = fit_chips or 1
+            n_chips = grid.n_chips
             for sram_bw in grid.sram_bandwidths:
                 for sram_mib in grid.sram_mib:
-                    for hbm_bw, peak_flops in product(grid.hbm_bandwidths, grid.peak_flops):
+                    for (hbm_bw, hbm), peak_flops in product(grid.hbm_options(), grid.peak_flops):
                         hw = replace(
                             baseline,
                             name="sweep",
@@ -83,11 +96,10 @@ def sweep_workload(
                             n_chips=n_chips,
                         )
                         r = evaluate(step, hw)
-                        e = step_energy(r, hw, params)
-                        a = added_area(hw, kv_format, params, baseline)
-                        hbm = hbm_config(hbm_bw)
+                        e = step_energy(r, hw, params, hbm)
+                        a = added_area(hw, kv_format, params, baseline, hbm)
                         interventions, downgrade = _interventions(
-                            kv_format.name, budget, sram_mib, hbm_bw, baseline
+                            kv_format.name, budget, sram_mib, hbm_bw, hbm, grid.hbm_configs is not None, baseline
                         )
                         rows.append(
                             {
@@ -120,7 +132,7 @@ def sweep_workload(
                                 "added_area_mm2": a.added_mm2,
                                 "peak_tflops": peak_flops / 1e12,
                                 "n_chips": n_chips,
-                                "fits_one_chip": fit_chips == 1,
+                                "area_charged_mm2": a.charged_mm2,
                             }
                         )
     return rows
@@ -144,7 +156,7 @@ def run(
     """Run the sweep; write sweep.csv (every design) and best_by_budget.csv (one row per selection).
 
     Each workload, SRAM-bandwidth and peak-compute scenario and budget is selected once per objective in
-    `OBJECTIVES`, among designs that fit on one chip.
+    `OBJECTIVES`, among the designs that fit on the grid's chip count.
     """
     out_dir.mkdir(parents=True, exist_ok=True)
     writers: dict = {}
@@ -191,8 +203,11 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument(
         "--grid", choices=("extended", "original"), default="extended", help="grid to sweep (default: extended)"
     )
+    parser.add_argument(
+        "--chips", type=int, choices=CHIP_COUNTS, default=1, help="evaluate every design on this many chips (default: 1)"
+    )
     args = parser.parse_args(argv)
-    grid = EXTENDED_GRID if args.grid == "extended" else DEFAULT_GRID
+    grid = replace(EXTENDED_GRID if args.grid == "extended" else DEFAULT_GRID, n_chips=args.chips)
     print(f"Sweeping {grid.size:,} design points ...")
     start = time.perf_counter()
     counts = run(args.out, grid)

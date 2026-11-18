@@ -9,9 +9,9 @@ This document fixes every input of the analytical model and defines how design p
 ## 1. Scope
 
 - **Phase:** autoregressive decode only. Prefill is excluded except where needed to explain a result.
-- **System:** a single accelerator chip with one on-chip SRAM tier and one off-chip HBM tier.
+- **System:** n identical accelerator chips (n = 1, 2, 4 or 8, a fixed system size; default 1), each with one on-chip SRAM tier and one off-chip HBM tier, with ideal scaling of capacity, bandwidth and compute and no interconnect model.
 - **Interventions studied:** (i) on-chip SRAM capacity available to the KV cache, (ii) HBM bandwidth, (iii) KV-cache precision and sparsity.
-- **Out of scope:** multi-chip parallelism, interconnect, prefill, mixture-of-experts models, cycle-level effects.
+- **Out of scope:** interconnect and communication between chips, prefill, mixture-of-experts models, cycle-level effects.
 
 ---
 
@@ -81,7 +81,7 @@ Units: SRAM capacities in binary units (1 MiB = $2^{20}$ B); bandwidths in decim
 
 **PROPOSED:** an abstract single-chip accelerator with H100-SXM compute and on-chip memory, and HBM capacity raised to 192 GB so that Llama-3-70B at BF16 fits on one chip. The real H100 (80 GB) cannot hold 70B BF16 weights (141 GB), so it is used only for **validation with Llama-3-8B**.
 
-Alternatives considered: FP8 weights on an 80 GB H100 (leaves ~10 GB for KV, too little for long context); multi-chip tensor parallelism (adds interconnect, out of scope).
+Alternatives considered: FP8 weights on an 80 GB H100 (leaves ~10 GB for KV, too little for long context); multi-chip tensor parallelism (needs a communication model, which is not modelled; Section 4.6 of `results.md` evaluates n chips with ideal scaling as an upper bound).
 
 ### 4.2 Parameters
 
@@ -200,7 +200,7 @@ The number of HBM stacks is bounded by die-edge length (MemExplorer, Eq. 1): at 
 | 4.8 TB/s | 5 HBM3E-class stacks (~1 TB/s each) | 0 | 3.0 pJ/bit |
 | 6.0 TB/s | 6 HBM3E stacks | +1 $a_{\text{stack}}$ = 16.2 mm² | 3.0 pJ/bit |
 
-HBM4 (2 TB/s per stack, 2.2 pJ/bit, ~15 mm edge; MemExplorer Table II) is noted as an extension beyond the sweep. Because faster generations also lower energy per bit, the HBM intervention costs little area; its real cost is monetary, which is outside this study. This should be stated as a limitation.
+HBM4 (2 TB/s per stack, 2.2 pJ/bit, ~15 mm edge; MemExplorer Table II) is outside the first sweep and enters the extended grid (Section 4.6 of `results.md`), which holds every generation (HBM3 at 0.67 TB/s per stack, HBM3E at 1 TB/s, HBM4 at 2 TB/s) with 1 to 6 stacks; the first sweep keeps the realizations of the table above. Because faster generations also lower energy per bit, the HBM intervention costs little area; its real cost is monetary, which is outside this study. This should be stated as a limitation.
 
 ### 7.3 Dequantization hardware sizing
 

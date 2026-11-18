@@ -53,10 +53,10 @@ Llama-3-70B: b = 2 · 80 · 8 · 128 · 2 B = 320 KiB, W ≈ 141 GB.
 
 The current sweep stops at 6 TB/s of HBM bandwidth (six HBM3E stacks) and evaluates a single chip. These choices set several existing results, notably the 1.8× gain of higher HBM bandwidth. Before the derivations, the sweep is extended:
 
-1. **HBM bandwidth up to the physical limit.** Up to six stacks per chip (the existing die-edge limit) of HBM3, HBM3E or HBM4, reaching 12 TB/s with HBM4.
+1. **HBM bandwidth up to the physical limit.** Up to six stacks per chip (the existing die-edge limit) of HBM3, HBM3E or HBM4, reaching 4.02 TB/s with HBM3, 6 TB/s with HBM3E and 12 TB/s with HBM4. The extended grid holds every configuration, that is, every generation with 1 to 6 stacks (18 configurations); the original grid keeps its five target bandwidths.
 2. **HBM capacity stays fixed** at 192 GB per chip, the project baseline. Tying capacity to the stack count would give 80 GB for the five HBM3 stacks of an H100, which no longer holds Llama-3-70B in BF16 and would change every existing result. Total capacity therefore varies only through the number of chips.
 3. **Peak compute as an input.** The ridge point then follows the chip chosen.
-4. **More than one chip.** A workload that does not fit on one chip uses the smallest power-of-two number of chips n (1, 2, 4 or 8) that fits, up to the user's maximum; powers of two match how tensor parallelism splits the attention heads. Capacity, bandwidth and compute scale by n. Communication between chips is not modelled, so multi-chip speeds are upper bounds and are labelled as such.
+4. **More than one chip.** The number of chips n is a fixed system size chosen by the user from 1, 2, 4 and 8 (default 1), not a maximum; powers of two match how tensor parallelism splits the attention heads. Every design is evaluated on exactly n chips, and a design whose weights and KV cache do not fit in the HBM of n chips is excluded. Capacity, bandwidth and compute scale by n. Communication between chips is not modelled, so multi-chip speeds are upper bounds and are labelled as such. Sweeps and maps of different chip counts are never combined.
 
 **Check.** All results inside the range of the current sweep must be reproduced exactly, and the existing tests must pass.
 
@@ -87,7 +87,7 @@ Model size and model type enter only through W, b, s, f and I_kv. Context and ba
 **Compute boundary (I = R).** The step becomes compute-bound only if (B + I_kv · ρ) / (1 + ρ) ≥ R.
 
 - Because I_kv < R for every format considered, this requires B > R and ρ < (B − R) / (R − I_kv).
-- Long context therefore can never be compute-bound, whatever the batch.
+- Compute-bound steps therefore need a batch above the ridge point and a small traffic ratio. Above a context C_∞ = W / (b · s · f · (R − I_kv)) no batch is compute-bound; C_∞ grows with KV compression (Section 4.7 of `results.md`).
 
 ### 4.3 Throughput and speedup ceilings
 
@@ -113,7 +113,7 @@ When memory-bound, step time is t = (W + K) / BW = W (1 + ρ) / BW, and throughp
 - Both are limited by h, which is small whenever the footprint is much larger than the SRAM, and by q, which is 1.1 to 1.6 on H100-class SRAM.
 - The ceiling in terms of h and q should reproduce the 1.05× maximum of the sweep and state the h and q needed for a given gain.
 
-**Combinations.** Speedups do not multiply. The combined design is evaluated by substituting the changed terms into one expression for t, which shows how each intervention lowers the gain available to the others.
+**Combinations.** The combined design is evaluated by substituting the changed terms into one expression for t. While the step is memory-bound, higher HBM bandwidth and KV compression multiply exactly, S = k (1 + ρ) / (1 + ρ / r); interactions arise only through the SRAM tier and the compute bound.
 
 ### 4.4 Energy per token
 
@@ -126,7 +126,7 @@ where e_h is HBM energy per byte and e_c is compute energy per FLOP. In ratio fo
 - the compute term per request is independent of B;
 - the static term is proportional to t / B.
 
-As B → ∞ at fixed C, energy per token approaches a floor set by the KV and compute terms. The floor falls only through s, f (compression) or e_h (energy per bit of the memory technology). The derivation should reproduce the 1,240 mJ to 673 mJ values for Llama-3-8B at 128K and state the floor in closed form.
+As B → ∞ at fixed C, energy per token approaches a floor set by the KV, compute and static terms (the static term tends to P_static times the larger of the compute and HBM time per request). The floor falls only through s, f (compression) or e_h (energy per bit of the memory technology). The derivation should reproduce the 1,240 mJ to 673 mJ values for Llama-3-8B at 128K and state the floor in closed form.
 
 Energy reduction from compression has the same form as the speedup, with energy weights in place of byte counts. This explains why selection by energy and by throughput agree except for SRAM, where leakage adds energy without a matching time reduction.
 
@@ -155,7 +155,7 @@ The problem statement asks for the arithmetic-intensity improvement per unit are
 - SRAM raises I measured against HBM bytes;
 - higher HBM bandwidth lowers R.
 
-While a step is memory-bound, the change in I / R equals the speedup. For each intervention and workload, Phase 1 computes:
+While a step is memory-bound and the FLOPs are unchanged, the change in I / R equals the speedup. Sparse reads remove attention FLOPs and dequantization adds FLOPs, so for KV compression the two differ. For each intervention and workload, Phase 1 computes:
 
 - the change in I / R per added mm²;
 - the change in energy per token per added mm²;
@@ -191,26 +191,26 @@ Phase 1 writes these relations. Phase 2 evaluates them on real model configurati
 - KV-traffic-bound (ρ ≥ 1 and the workload fits);
 - capacity-bound (the workload does not fit without KV compression).
 
-For each model and batch size, each regime is an interval of context length bounded by C₁ and C₂. These intervals are the context-length regimes of the problem statement.
+For each model and batch size, each regime is an interval of context length bounded by C₁ and C₂; the KV-traffic-bound interval is empty where C₂ < C₁ (Llama-3-70B on one chip). These intervals are the context-length regimes of the problem statement.
 
 **Constraints.** The user may set:
 
-- the on-chip area budget;
-- the maximum number of HBM stacks per chip;
-- the allowed HBM generations;
-- the maximum number of chips;
-- a power cap per chip;
-- the peak compute of the chip.
+- the on-chip area budget (added area per chip; default 100 mm²; less SRAM or fewer HBM stacks than the baseline give no credit, and a negative budget is rejected);
+- the maximum number of HBM stacks per chip (default 6, the die-edge limit);
+- the allowed HBM generations (default all); on the extended grid every configuration of an allowed generation within the stack limit is available, and on the original grid a bandwidth is realized with the oldest allowed generation that reaches it within the stack limit;
+- the number of chips (1, 2, 4 or 8; default 1; a fixed system size, not a maximum);
+- a power cap per chip, applied to the average power per chip, that is the energy per step divided by the step time and by the number of chips (default none);
+- the peak compute per chip, as a number (default 989 TFLOP/s; the energy per FLOP stays the H100 value).
 
 Capacity per chip is fixed at 192 GB and is not a separate input.
 
-**Speed target.** Optionally, a minimum decode speed per request in tokens per second. Designs and batch sizes below it are excluded. A workload with no remaining design is shown as "target not reachable", with the limit that blocks it. The target is off by default.
+**Speed target.** Optionally, a minimum decode speed per request in tokens per second (1 divided by the step time). Designs below it are excluded. A workload with no remaining design is shown as "target not reachable", with the limit that blocks it, which is the binding limit of the fastest design. The target is off by default.
 
-**Rankings.** Designs are ranked by throughput, energy per token or energy-delay product. Each ranking is available with and without the restriction to the published accuracy range. The ranking by energy per token within the published range, which is not computed today, is added so that all six combinations exist.
+**Rankings.** Designs are ranked by throughput, energy per token or energy-delay product (energy per token times step time per token). Each ranking is available with and without the restriction to the published accuracy range, which gives six combinations. Ties are broken by the ranking metric, then a second metric (energy per token for the throughput ranking, throughput for the other two), then the charged area.
 
-**Map content.** Each workload shows the winning design under the constraints and its binding limit. Workloads with no design inside the published range, when the restriction is on, are shown as "none within range".
+**Map content.** Each workload shows the winning intervention class (the best single-class design), its ranked metric relative to the baseline design on the same number of chips (the speedup for the throughput ranking), the binding limit of the winning design (HBM bandwidth, SRAM, compute, capacity, a constraint, accuracy evidence, or an energy term for the energy rankings) and, when it ranks higher, the best combined design over all classes. Designs with less HBM bandwidth than the baseline compete only under a power cap or where the baseline's HBM is not allowed (a design below it only in SRAM never competes), and a cell won by one is marked. The full winning design (KV format, sparse-read budget, SRAM size, HBM bandwidth, generation and stacks) is written to a file. An empty cell says why: "does not fit", "none within range" (when the published-range restriction is on), "no design allowed" (the constraints exclude every design; the lifting that would allow one is named) or "target not reachable" with the limit.
 
-**Chip count.** A winner is chosen only among designs with the same number of chips. A design that needs more chips is shown as a separate alternative with its chip count. It is never ranked against a single-chip design, and never enters a speedup computed against a single-chip design. Comparing KV compression with adding a chip is therefore a side-by-side statement, not a ranking.
+**Chip count.** A map is computed for one chip count. Designs with different chip counts are never ranked against each other, and a speedup is never computed across chip counts. Comparing KV compression with adding a chip is a side-by-side statement of the maps for two chip counts.
 
 ## 5. Verification against the sweep
 
@@ -222,14 +222,14 @@ Capacity per chip is fixed at 192 GB and is not a separate input.
    - attention FLOPs in the compute term.
 3. **Collapse.** Plot speedup against ρ for both models and all formats. Points should lie on the curve (1 + ρ) / (1 + ρ / r) for each r. Report the spread and its causes.
 4. **Ceilings.** For each intervention, confirm that no sweep design exceeds its ceiling, and report how close the best design comes to it.
-5. **Boundaries.** Confirm that the regime map cells change winner at the derived C₁ and C₂, within the resolution of the context grid.
+5. **Boundaries.** Confirm that the regime map cells change winner where the closed forms predict: at C₁ and C₂ for the original grid, and at the traffic ratio ρ* = (k − 1) / (1 − k / r) in general.
 6. **Extension.** Confirm that the extended sweep reproduces the current results inside the old range.
 
 ## 6. Deliverables
 
 1. **Sweep extension.** HBM bandwidth to the physical limit, peak compute as an input, and multi-chip workloads (Section 3).
 2. **Derivation note.** The expressions of Section 4 with their assumptions. Once checked, it becomes a section of `results.md` in the repository.
-3. **Code.** A new package `kvroofline/analysis/` that computes the ratios, boundaries and ceilings for any model configuration and design, and the selection under constraints, with tests that compare it to the existing model.
+3. **Code.** A new package `kvroofline/analysis/` that computes the ratios, boundaries and ceilings for any model configuration and design, with tests that compare it to the existing model. The selection under constraints (regime maps) is in `kvroofline/dse/maps.py`, because it needs the sweep.
 4. **Verification report.** Results of Section 5: exactness, attributed departures, collapse spread, ceiling margins, boundary agreement.
 5. **Tables.**
    - Bottleneck sequence (C₁, C₂, C₃ per model, batch size and KV format).
@@ -245,15 +245,17 @@ Capacity per chip is fixed at 192 GB and is not a separate input.
 - The extended sweep reproduces the current results inside the old range.
 - Regime maps exist for all six ranking combinations and respond to every constraint.
 - No winner is chosen across designs with different chip counts.
-- All existing tests (208) still pass.
+- All existing tests still pass.
 
 ## 8. Open questions
 
 - How f is defined for Quest in the closed form: the budget fraction alone, or including dense layers and page metadata.
 - Whether the improvement per mm² uses finite differences on the sweep grid or analytical derivatives.
-- How the power cap is applied: to average power from the existing energy model, or to a peak estimate.
 
-Settled during planning: attention FLOPs stay in the step intensity, because at long context they exceed weight FLOPs (for Llama-3-8B at 128K, by a factor of about 17).
+Settled during planning:
+
+- attention FLOPs stay in the step intensity, because at long context they exceed weight FLOPs (for Llama-3-8B at 128K in BF16, by a factor of about 4.3);
+- the power cap applies to the average power per chip of the existing energy model; a peak estimate is not modelled.
 
 ## 9. Outside the scope of Phase 1
 

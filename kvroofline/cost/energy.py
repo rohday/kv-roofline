@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 from kvroofline.memory.hardware import HardwareConfig
 from kvroofline.memory.hierarchical_roofline import RooflineResult
-from kvroofline.cost.hbm import hbm_config
+from kvroofline.cost.hbm import HBMConfig, hbm_config
 from kvroofline.cost.params import NOMINAL, CostParams
 
 MiB = 2**20
@@ -88,17 +88,18 @@ class EnergyBreakdown:
 
 
 def step_energy(
-    result: RooflineResult, hw: HardwareConfig, params: CostParams = NOMINAL
+    result: RooflineResult, hw: HardwareConfig, params: CostParams = NOMINAL, hbm: HBMConfig | None = None
 ) -> EnergyBreakdown:
     """Energy of the decode step in `result`, run on `hw`, using the summed time bound.
 
     `hw` is one chip. Per-byte and per-FLOP energies are those of one chip; the
     static terms (SRAM leakage and HBM background) are paid by all `hw.n_chips`
-    chips for the whole step time.
+    chips for the whole step time. `hbm` is the realization of `hw`'s HBM bandwidth
+    (default: `hbm_config(hw.hbm_bandwidth)`); its generation sets the energy per byte.
     """
     step = result.step
     t = result.t_summed
-    hbm_j_per_byte = 8 * hbm_config(hw.hbm_bandwidth).generation.read_pj_per_bit * params.hbm_read_energy_scale * PJ
+    hbm_j_per_byte = 8 * (hbm or hbm_config(hw.hbm_bandwidth)).generation.read_pj_per_bit * params.hbm_read_energy_scale * PJ
     return EnergyBreakdown(
         batch=step.batch,
         step_time=t,
