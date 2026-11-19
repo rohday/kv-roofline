@@ -7,7 +7,9 @@ from kvroofline.memory import BASELINE, evaluate_decode
 from kvroofline.cost import (
     NOMINAL,
     SENSITIVITY_RANGES,
+    HBM_GENERATIONS,
     added_area,
+    can_realize,
     hbm_config,
     sram_read_pj_per_bit,
     step_energy,
@@ -199,3 +201,90 @@ def test_hbm_read_energy_scale_scales_hbm_terms_only():
     high, _ = _energy(LLAMA3_8B, 8192, 4, params=replace(NOMINAL, hbm_read_energy_scale=1.5))
     assert high.hbm_read == pytest.approx(1.5 * base.hbm_read)
     assert high.compute == base.compute
+
+
+# --- More than one chip: static terms scale with the chip count, per-byte and per-FLOP energy do not ---
+
+
+def test_chip_count_scales_static_terms_only():
+    hw1 = replace(BASELINE, sram_capacity=256 * MiB)
+    hw2 = replace(hw1, n_chips=2)
+    e1, _ = _energy(LLAMA3_8B, 32768, 64, hw=hw1, fmt=INT2_KIVI)
+    e2, r2 = _energy(LLAMA3_8B, 32768, 64, hw=hw2, fmt=INT2_KIVI)
+    t = r2.t_summed
+    assert e2.hbm_background == pytest.approx(NOMINAL.hbm_bg_w_per_gib * 2 * 192e9 / GiB * t)
+    assert e2.sram_leakage == pytest.approx(NOMINAL.sram_leak_w_per_gib * 2 * 256 * MiB / GiB * t)
+    assert e2.hbm_read_weights == e1.hbm_read_weights  # same bytes at the same energy per byte
+    assert e2.compute == e1.compute
+    assert e2.dequant == e1.dequant
+    assert e2.power == pytest.approx(e2.total / t)
+
+
+def test_chip_count_does_not_change_per_chip_area_or_generation():
+    hw = replace(BASELINE, hbm_bandwidth=10e12, sram_capacity=256 * MiB)
+    assert added_area(replace(hw, n_chips=4), INT2_KIVI) == added_area(hw, INT2_KIVI)
+    # The energy per byte follows the per-chip bandwidth, so 4 chips at 10 TB/s each stay on HBM4.
+    e1, r1 = _energy(LLAMA3_8B, 8192, 1, hw=hw)
+    e4, r4 = _energy(LLAMA3_8B, 8192, 1, hw=replace(hw, n_chips=4))
+    assert e4.hbm_read_weights == e1.hbm_read_weights
+    assert e4.hbm_read_weights == pytest.approx(8 * r4.step.weight_bytes * 2.2e-12)
+
+
+# --- HBM realization under constraints ---
+
+
+def test_hbm_config_applies_to_the_allowed_generations_and_stack_limit():
+    hbm3, hbm3e, hbm4 = HBM_GENERATIONS
+    assert (hbm_config(3.35e12, (hbm3e, hbm4)).generation.name, hbm_config(3.35e12, (hbm3e, hbm4)).stacks) == ("HBM3E", 4)
+    assert (hbm_config(3.35e12, (hbm4,)).generation.name, hbm_config(3.35e12, (hbm4,)).stacks) == ("HBM4", 2)
+    assert hbm_config(6.0e12, max_stacks=6).generation.name == "HBM3E"
+    assert hbm_config(8e12, (hbm4,), max_stacks=4).stacks == 4
+    with pytest.raises(ValueError):
+        hbm_config(4.8e12, (hbm3,))  # six HBM3 stacks give 4.02 TB/s
+    with pytest.raises(ValueError):
+        hbm_config(8e12, max_stacks=3)
+
+
+def test_can_realize_matches_hbm_config():
+    hbm3, hbm3e, hbm4 = HBM_GENERATIONS
+    assert can_realize(3.35e12, (hbm3,)) and not can_realize(4.8e12, (hbm3,))
+    assert can_realize(6.0e12, (hbm3, hbm3e)) and not can_realize(8e12, (hbm3, hbm3e))
+    assert can_realize(12e12) and not can_realize(12e12, max_stacks=5)
+
+
+def test_area_and_energy_follow_the_given_realization():
+    _, _, hbm4 = HBM_GENERATIONS
+    hw = replace(BASELINE, hbm_bandwidth=3.35e12)
+    only_hbm4 = hbm_config(3.35e12, (hbm4,))
+    assert added_area(hw, BF16, hbm=only_hbm4).hbm_mm2 == pytest.approx((2 - 5) * 16.2)
+    assert added_area(hw, BF16).hbm_mm2 == 0
+    result = evaluate_decode(LLAMA3_8B, 32768, 16, hw)
+    assert step_energy(result, hw, hbm=only_hbm4).hbm_read_weights == pytest.approx(
+        step_energy(result, hw).hbm_read_weights * 2.2 / 3.9
+    )
+
+
+def test_hbm_config_does_not_depend_on_the_order_of_the_generations():
+    hbm3, hbm3e, hbm4 = HBM_GENERATIONS
+    for bandwidth in (3.35e12, 4.8e12, 8e12):
+        forward = hbm_config(bandwidth, (hbm3, hbm3e, hbm4))
+        assert hbm_config(bandwidth, (hbm4, hbm3e, hbm3)) == hbm_config(bandwidth, (hbm3e, hbm4, hbm3)) == forward
+    assert hbm_config(3.35e12, (hbm4, hbm3)).generation is hbm3  # the oldest allowed, not the first listed
+
+
+def test_area_charged_to_a_budget_gives_no_credit_for_fewer_hbm_stacks():
+    _, _, hbm4 = HBM_GENERATIONS
+    hw = replace(BASELINE, hbm_bandwidth=8e12, sram_capacity=128 * 2**20)
+    area = added_area(hw, INT2_KIVI, hbm=hbm_config(8e12, (hbm4,)))  # four HBM4 stacks, one fewer than the baseline
+    assert area.hbm_mm2 == pytest.approx(-16.2)
+    assert area.added_mm2 == pytest.approx(area.sram_mm2 - 16.2 + 3.0)
+    assert area.charged_mm2 == pytest.approx(area.sram_mm2 + 3.0)
+    more = added_area(replace(hw, hbm_bandwidth=12e12), INT2_KIVI)
+    assert more.charged_mm2 == more.added_mm2  # more stacks are charged in full
+
+
+def test_area_charged_to_a_budget_gives_no_credit_for_less_sram():
+    small = added_area(replace(BASELINE, sram_capacity=32 * 2**20), BF16)
+    assert small.sram_mm2 < 0 and small.added_mm2 == small.sram_mm2  # the signed value is reported
+    assert small.charged_mm2 == 0.0
+    assert added_area(replace(BASELINE, sram_capacity=64 * 2**20), BF16).charged_mm2 > 0

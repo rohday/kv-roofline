@@ -1,8 +1,10 @@
-"""How a target HBM bandwidth is realized (baseline spec, Section 7.2, decision D4).
+"""HBM configurations: a generation and a stack count (baseline spec, Section 7.2, decision D4).
 
-Stacks are limited by die-edge length to `MAX_STACKS`. A target bandwidth uses
-the oldest generation that reaches it within that limit, so bandwidth is
-bought first with more stacks and then with a faster generation.
+Stacks are limited by die-edge length to `MAX_STACKS`. The bandwidth of a configuration is the stack count times the
+bandwidth per stack of its generation (`HBMConfig.bandwidth`). `hbm_configurations` lists every configuration; the
+extended grid sweeps all of them. The original grid names target bandwidths instead, and `hbm_config` realizes a
+target with the oldest allowed generation that reaches it within the stack limit, so that bandwidth is bought first
+with more stacks and then with a faster generation.
 """
 
 import math
@@ -33,15 +35,47 @@ class HBMConfig:
     stacks: int
 
     @property
+    def bandwidth(self) -> float:
+        """B/s of all stacks."""
+        return self.stacks * self.generation.stack_bandwidth
+
+    @property
     def added_stacks(self) -> int:
         return self.stacks - BASELINE_STACKS
 
 
-def hbm_config(bandwidth: float) -> HBMConfig:
-    """Oldest generation and fewest stacks that reach `bandwidth` within `MAX_STACKS`."""
-    for gen in HBM_GENERATIONS:
+BASELINE_HBM = HBMConfig(HBM_GENERATIONS[0], BASELINE_STACKS)  # five HBM3 stacks, 3.35 TB/s
+
+
+def hbm_configurations(
+    generations: tuple[HBMGeneration, ...] = HBM_GENERATIONS, max_stacks: int = MAX_STACKS
+) -> tuple[HBMConfig, ...]:
+    """Every configuration of 1 to `max_stacks` stacks of each of `generations`, oldest generation first."""
+    return tuple(HBMConfig(g, n) for g in sorted(generations, key=HBM_GENERATIONS.index) for n in range(1, max_stacks + 1))
+
+
+def hbm_config(
+    bandwidth: float,
+    generations: tuple[HBMGeneration, ...] = HBM_GENERATIONS,
+    max_stacks: int = MAX_STACKS,
+) -> HBMConfig:
+    """Oldest of `generations` and fewest stacks that reach `bandwidth` within `max_stacks`, whatever the order of `generations`."""
+    for gen in sorted(generations, key=HBM_GENERATIONS.index):
         # The tolerance keeps 3.35 TB/s at exactly 5 HBM3 stacks despite floating-point rounding.
         stacks = max(1, math.ceil(bandwidth / gen.stack_bandwidth - 1e-9))
-        if stacks <= MAX_STACKS:
+        if stacks <= max_stacks:
             return HBMConfig(gen, stacks)
-    raise ValueError(f"{bandwidth / 1e12:.2f} TB/s needs more than {MAX_STACKS} stacks of any generation")
+    raise ValueError(f"{bandwidth / 1e12:.2f} TB/s needs more than {max_stacks} stacks of any allowed generation")
+
+
+def can_realize(
+    bandwidth: float,
+    generations: tuple[HBMGeneration, ...] = HBM_GENERATIONS,
+    max_stacks: int = MAX_STACKS,
+) -> bool:
+    """Whether `hbm_config` can reach `bandwidth` with these generations and stack limit."""
+    try:
+        hbm_config(bandwidth, generations, max_stacks)
+    except ValueError:
+        return False
+    return True

@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 from kvroofline.memory.hardware import HardwareConfig
 from kvroofline.memory.hierarchical_roofline import RooflineResult
-from kvroofline.cost.hbm import hbm_config
+from kvroofline.cost.hbm import HBMConfig, hbm_config
 from kvroofline.cost.params import NOMINAL, CostParams
 
 MiB = 2**20
@@ -83,17 +83,23 @@ class EnergyBreakdown:
 
     @property
     def power(self) -> float:
-        """Average power in watts over the step."""
+        """Average power in watts over the step, summed over all chips."""
         return self.total / self.step_time
 
 
 def step_energy(
-    result: RooflineResult, hw: HardwareConfig, params: CostParams = NOMINAL
+    result: RooflineResult, hw: HardwareConfig, params: CostParams = NOMINAL, hbm: HBMConfig | None = None
 ) -> EnergyBreakdown:
-    """Energy of the decode step in `result`, run on `hw`, using the summed time bound."""
+    """Energy of the decode step in `result`, run on `hw`, using the summed time bound.
+
+    `hw` is one chip. Per-byte and per-FLOP energies are those of one chip; the
+    static terms (SRAM leakage and HBM background) are paid by all `hw.n_chips`
+    chips for the whole step time. `hbm` is the realization of `hw`'s HBM bandwidth
+    (default: `hbm_config(hw.hbm_bandwidth)`); its generation sets the energy per byte.
+    """
     step = result.step
     t = result.t_summed
-    hbm_j_per_byte = 8 * hbm_config(hw.hbm_bandwidth).generation.read_pj_per_bit * params.hbm_read_energy_scale * PJ
+    hbm_j_per_byte = 8 * (hbm or hbm_config(hw.hbm_bandwidth)).generation.read_pj_per_bit * params.hbm_read_energy_scale * PJ
     return EnergyBreakdown(
         batch=step.batch,
         step_time=t,
@@ -104,9 +110,9 @@ def step_energy(
         hbm_read_kv=result.hbm_kv_bytes * hbm_j_per_byte,
         # Leakage covers the KV-available SRAM only; the reserved share is the same in every design.
         sram_leakage=(
-            params.sram_leak_w_per_gib * hw.sram_capacity / GiB * t if params.include_sram_leakage else 0.0
+            params.sram_leak_w_per_gib * hw.sram_capacity * hw.n_chips / GiB * t if params.include_sram_leakage else 0.0
         ),
         hbm_background=(
-            params.hbm_bg_w_per_gib * hw.hbm_capacity / GiB * t if params.include_hbm_background else 0.0
+            params.hbm_bg_w_per_gib * hw.hbm_capacity * hw.n_chips / GiB * t if params.include_hbm_background else 0.0
         ),
     )

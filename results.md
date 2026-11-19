@@ -2,7 +2,7 @@
 
 Running record of model checks and design-space results. Update this file when new results come in; keep older sections and note what changed in the log at the end.
 
-Last updated: 2026-11-16 (analytical attention model).
+Last updated: 2026-11-17 (sweep extension with explicit HBM configurations; governing ratios, boundaries and ceilings; regime maps under constraints).
 
 All numbers use the nominal parameters in [`docs/baseline_spec.md`](docs/baseline_spec.md), an efficiency factor $\eta = 1$ (ideal hardware, not yet calibrated), and the assumption that every KV token is equally likely to be read. They are model predictions, not measurements.
 
@@ -12,28 +12,37 @@ All numbers use the nominal parameters in [`docs/baseline_spec.md`](docs/baselin
 python -m venv .venv
 .venv\Scripts\activate          # Windows; on Linux or macOS: source .venv/bin/activate
 pip install -r requirements.txt
-pytest                          # 181 tests
-python -m kvroofline.dse        # full sweep; writes results/sweep.csv and results/best_by_budget.csv
+pytest                          # 451 tests
+python -m kvroofline.dse        # extended sweep (Section 4.6), one chip; writes results/sweep.csv and results/best_by_budget.csv
+python -m kvroofline.dse --chips 2   # the same designs on exactly 2 chips (1, 2, 4 or 8)
+python -m kvroofline.dse --grid original   # the grid of Sections 4.1 to 4.5 (HBM bandwidth to 6 TB/s, one chip)
 python -m kvroofline.dse.sensitivity   # writes results/sensitivity.csv
 python -m kvroofline.dse.attention_report   # prints the tables of Section 4.5
+python -m kvroofline.analysis   # closed-form tables of Section 4.7 (bottleneck sequence, ceilings, switch points, compute boundary, energy floor, improvement per mm² and per W)
+python -m kvroofline.dse.verify_analysis   # checks the closed forms against the model and the extended sweep (Section 4.7), about 50 seconds; --check exits with status 1 on a failed check
+python -m kvroofline.dse.maps --ranking all --range both   # regime maps under constraints (Section 4.8); writes results/maps.csv; options set the constraints and the speed target
+python -m kvroofline.dse.maps --summary   # prints the counts quoted in Section 4.8
 ```
 
-`results/` is not committed. The sweep takes about 5 seconds and the sensitivity analysis about 40 seconds.
+`results/` is not committed. The original sweep takes about 5 seconds, the extended sweep about 16 seconds, the sensitivity analysis about 50 seconds, the verification of Section 4.7 about 50 seconds, the maps of Section 4.8 about 3 seconds for all six ranking combinations of one constraint set and the summary of Section 4.8 about 30 seconds. The sensitivity analysis uses the original grid.
 
 ---
 
 ## 1. Tests
 
-181 tests, all passing.
+451 tests, all passing.
 
 | File | Tests | What they check |
 |---|---|---|
 | `tests/test_model_and_formats.py` | 15 | KV bytes per token (128 KiB for 8B, 320 KiB for 70B); KV footprint against the spec table (e.g. 70B at 128K = 40 GiB); effective bits with KIVI metadata (INT8 = 9, INT4 = 5, INT2 = 3); full-precision residual window; Quest read fraction |
 | `tests/test_analytical_decode.py` | 21 | Singh (2026) Table 4 crossovers (10 values) and Eq. 13 capacity limits; FLOP counts; batch-1 arithmetic intensity ≈ 1; dequantization operation counts; sparsity cuts traffic but not footprint |
-| `tests/test_hierarchical_roofline.py` | 43 | With no SRAM the two-tier model equals the flat roofline; hand-computed worked examples; SRAM-resident fraction falls with context and rises with lower precision; overlapped bound ≤ summed bound; efficiency scaling; HBM feasibility; limiting resource |
-| `tests/test_cost.py` | 34 | HBM generation and stack choice per bandwidth; 1 GiB SRAM ≈ 369 mm²; reticle check for planar SRAM; SRAM energy through the LLMET reference points; compute ≈ 2% of decode energy at batch 1; each energy term moves in the expected direction; energy terms sum to the total, and only the weight and static terms fall with batch; dominant term in three regimes |
-| `tests/test_attention.py` | 49 | Attention masses sum to 1 and match explicitly constructed weights; uniform shape gives top-k mass k/C and N_eff = C; hand-checked top-k, N_eff and sparse SRAM hit values; missed mass falls with budget and with concentration; the alpha threshold for a target missed mass reproduces the target, falls with budget, rises with context and falls with the sink and recent-window shares; the SRAM-gain threshold reproduces its target and the gain rises with alpha; dense SRAM hits equal capacity over footprint; `evaluate` without an attention shape is unchanged; quantization noise scaling; report tables |
-| `tests/test_dse.py` | 19 | Grid size; baseline row matches a direct evaluation; intervention labels; selection respects budget and feasibility; selection by energy picks the lowest energy per token; Pareto front is non-dominated; infeasible workloads; CSV output; sensitivity comparison |
+| `tests/test_hierarchical_roofline.py` | 53 | With no SRAM the two-tier model equals the flat roofline; hand-computed worked examples; SRAM-resident fraction falls with context and rises with lower precision; overlapped bound ≤ summed bound; efficiency scaling; HBM feasibility; limiting resource; attention mixes; with n chips every resource scales by n, a two-chip step equals one chip with halved bytes and FLOPs, and the smallest power-of-two chip count that fits is chosen |
+| `tests/test_cost.py` | 42 | HBM generation and stack choice per bandwidth, independent of the order of the generations; 1 GiB SRAM ≈ 369 mm²; reticle check for planar SRAM; SRAM energy through the LLMET reference points; compute ≈ 2% of decode energy at batch 1; each energy term moves in the expected direction; energy terms sum to the total, and only the weight and static terms fall with batch; dominant term in three regimes; with n chips only the static terms scale, and area stays per chip; HBM generation and stack count under allowed generations and a stack limit, and the area and energy of a given realization; the area charged to a budget gives no credit for fewer HBM stacks or less SRAM |
+| `tests/test_attention.py` | 59 | Attention masses sum to 1 and match explicitly constructed weights; uniform shape gives top-k mass k/C and N_eff = C; hand-checked top-k, N_eff and sparse SRAM hit values; missed mass falls with budget and with concentration; the alpha threshold for a target missed mass reproduces the target, falls with budget, rises with context and falls with the sink and recent-window shares; the SRAM-gain threshold reproduces its target and the gain rises with alpha; dense SRAM hits equal capacity over footprint; `evaluate` without an attention shape is unchanged; quantization noise scaling; report tables |
+| `tests/test_dse.py` | 53 | Grid sizes (179,200 original, 645,120 extended) and the 18 HBM configurations of the extended grid with their exact bandwidths (2, 4 and 6 TB/s in two generations); classification of explicit configurations (every configuration but five HBM3 stacks is higher HBM bandwidth; downgrade below 3.35 TB/s), signed added area and area charged; restricted grids yield identical rows; baseline row matches a direct evaluation; intervention labels; selection respects budget and feasibility; selection by energy picks the lowest energy per token; Pareto front is non-dominated; infeasible workloads; CSV output; sensitivity comparison; HBM generation and stack count at 6 to 12 TB/s through the sweep; peak-compute axis; every design of a sweep is evaluated on exactly the grid's chip count (1, 2, 4 or 8, others rejected) and is infeasible if it does not fit; selection considers only the designs that fit; rankings by throughput, energy per token and energy-delay product, their tie-breaks (throughput ranking: energy per token; energy and energy-delay rankings: throughput; then charged area) and the published-range restriction; HBM realization under allowed generations and a stack limit |
+| `tests/test_analysis.py` | 88 | Closed forms against `decode_step`, `evaluate_decode` and `step_energy` for 5 workloads, 4 KV formats, Quest and 5 hardware configurations including multi-chip and $\eta \ne 1$; the limits r to infinity, h = 0, k = 1 and n-chip scaling; C1 against the existing crossover function and, for Quest, against the traffic ratio of the model in each piece of K(C); C2 against the capacity function and the traffic ratio at the wall; compute boundaries against the model's limiter; C3 against the published-range label; bottleneck sequence order; the best byte reduction inside and outside the published accuracy range; SRAM gain and ceiling, and the h and q needed for 1.2× and 2×; combination of interventions against the model; energy floor and Amdahl energy form at $\eta = 1$ and $0.5$; improvement per mm² and per W with undefined quotients; model-side relations; the independent checks of `verify_analysis` (energy floor, $C_{\text{comp}}$, $C_\infty$, fitting $C_\infty$, $\rho^*$, collapse without SRAM); every design of two swept workloads, on 1 and on 4 chips, and of a workload swept on explicit HBM configurations, with the generation and stack count of each design |
+| `tests/test_maps.py` | 103 | Default constraints reproduce the map of Section 4.1 (15 entries on the original grid), and up to HBM3E on the extended grid has its winning class and speedup; every cell, under all six ranking combinations and under power caps, equals a brute-force argmax over all designs that may compete (written independently of the selection code); each constraint (area budget, stack limit, allowed generations, power cap per chip, peak compute) excludes what it should and is reported as the binding limit where lifting it helps; a zero area budget is allowed, a negative one is rejected, and fewer HBM stacks give no area credit; designs with less HBM bandwidth than the baseline compete only under a power cap or where the baseline's HBM is not allowed, a design below it only in SRAM never competes, and a cell won by a design below the baseline is marked in label and CSV; relaxing the allowed generations or the stack limit never worsens the best design over all classes, with and without a power cap (and, while the baseline HBM is allowed, the class winner), and the case in which the class winner can fall; a map holds one chip count, its speedups are against the baseline on the same chip count, and more chips make more workloads fit; speed target excludes slower designs, names the limiter of the fastest design (not capacity) for an unreachable workload, says whether lifting a constraint reaches the target, and is met by a combination where no single class meets it; the precedence of constraints that exclude every design over the published range, and constraints that exclude every design only together; all six ranking combinations exist; energy and energy-delay labels show the ranked ratio and an energy-term limit; the energy, energy-delay and combined columns of the CSV; the best combined design in labels and CSV and the contest counts with and without forced cells; published-range restriction and "none within range"; labels, tables and CSV; the command line (output, case-insensitive generation names, rejected values); the summary of Section 4.8 |
+| `tests/test_compression_range.py` | 17 | Sweep descriptors (effective bits, read fraction); published-range labels for quantization, sparse reads, their combination, context and model family; a looser score-kept threshold never removes coverage; evidence points are well formed |
 
 ---
 
@@ -83,7 +92,7 @@ Energy breakdown, Llama-3-70B, 2K context, batch 1: HBM reads 86%, HBM backgroun
 
 ## 4. Design-space sweep
 
-**Grid:** 2 models × 8 contexts (2K–256K) × 5 batch sizes (1–256) × 4 KV formats × 4 sparsity settings (dense, Quest 1K/2K/4K) × 7 SRAM sizes (32 MiB–1 GiB) × 5 HBM bandwidths (1.5–6 TB/s) × 4 SRAM bandwidths (3.8–16 TB/s) = **179,200 designs**.
+**Grid:** 2 models × 8 contexts (2K–256K) × 5 batch sizes (1–256) × 4 KV formats × 4 sparsity settings (dense, Quest 1K/2K/4K) × 7 SRAM sizes (32 MiB–1 GiB) × 5 HBM bandwidths (1.5–6 TB/s) × 4 SRAM bandwidths (3.8–16 TB/s) = **179,200 designs**. Sections 4.1 to 4.5 use this original grid; Section 4.6 extends it.
 
 ### 4.1 Regime maps
 
@@ -128,7 +137,7 @@ The maps are identical at area budgets of 50, 100, 200, and 400 mm², and at SRA
    - *Capacity-bound*: 36 of the 80 workloads do not fit at baseline; compression is the only intervention that makes them run.
    
    The boundary between the first two follows Singh's crossover (8B: compression wins from 128K at B=1, 32K at B=4, 8K at B=16, 2K at B=64).
-2. **SRAM never wins** in any workload, scenario, or budget. When the KV cache is small enough to fit in SRAM, weight traffic dominates; when the KV cache dominates, it is far larger than 1 GiB.
+2. **SRAM never wins** in any workload, SRAM bandwidth or area budget. When the KV cache is small enough to fit in SRAM, weight traffic dominates; when the KV cache dominates, it is far larger than 1 GiB.
 3. **Combined best design is almost the same everywhere:** 2-bit KIVI + Quest with a 1K-token budget + 6 TB/s HBM, with SRAM left at baseline. It adds at most 19 mm². This holds in 228 of the 232 selections at SRAM bandwidths of 3.8 and 5.5 TB/s (the other 4 choose 4.8 TB/s HBM). At 8 and 16 TB/s, selection by throughput adds SRAM in 224 of 232 selections, for a gain of at most 2.2% (Section 4.3).
 4. **Area budgets never bind.** Compression and HBM upgrades each cost under 20 mm², so every budget selects the same design.
 5. **Energy:** compression and faster HBM both lower energy per token (faster HBM generations also have lower energy per bit); extra SRAM raises it through leakage.
@@ -162,7 +171,7 @@ Energy per token in mJ on the baseline accelerator, without compression unless s
 
 ### 4.4 Sensitivity analysis
 
-Each parameter in `SENSITIVITY_RANGES` (`kvroofline/cost/params.py`) was set to its low and its high value, with all other parameters at nominal, and every selection was repeated. There are 928 selections per objective (58 workloads that fit, 4 SRAM-bandwidth scenarios, 4 area budgets). The HBM read energy range of the spec (3.0 to 5.74 pJ/bit around the nominal 3.9 pJ/bit) was added as a scale factor on every HBM generation. The table lists only the variants that change any selection; all others change none.
+Each parameter in `SENSITIVITY_RANGES` (`kvroofline/cost/params.py`) was set to its low and its high value, with all other parameters at nominal, and every selection was repeated. There are 928 selections per objective (58 workloads that fit, 4 SRAM bandwidths, 4 area budgets). The HBM read energy range of the spec (3.0 to 5.74 pJ/bit around the nominal 3.9 pJ/bit) was added as a scale factor on every HBM generation. The table lists only the variants that change any selection; all others change none.
 
 | Parameter | Value | Objective | Winning class changed | Combined design changed | Dominant energy term changed |
 |---|---|---|---|---|---|
@@ -289,6 +298,391 @@ Smallest $\alpha$ with missed mass at most 5%:
 
 **Dependence on unmeasured inputs.** Every threshold above depends on the assumed power-law form and on the sink and recent-window shares, and none is a statement about measured attention. The SRAM thresholds also assume that the hot set is stationary across steps, layers and heads; changes in the hot set raise the required $\alpha$. They need to be checked against measured attention and the measured overlap of the selected set between steps. The finding that the SRAM gain stays below 5% for every $\alpha$ up to 4 holds at the tested workloads with a 1K or 4K budget and over the sweep workloads with a 1K budget; traffic composition and weight traffic limit it, not the concentration.
 
+### 4.6 Extended sweep: HBM configurations to the stack limit, peak compute and more than one chip
+
+**Extended axes.** The sweep of Sections 4.1 to 4.5 stops at 6 TB/s of HBM bandwidth. It names five target bandwidths (1.5, 2.5, 3.35, 4.8 and 6 TB/s) and gives each the oldest HBM generation that reaches it within six stacks. The extended grid (`EXTENDED_GRID` in `kvroofline/dse/grid.py`, swept by `python -m kvroofline.dse`) replaces that axis by every HBM configuration, that is, every generation (HBM3, HBM3E, HBM4) with 1 to 6 stacks: 18 configurations and 8,064 designs per workload, 645,120 designs in all. The bandwidth of a configuration is the stack count times the bandwidth per stack of its generation (`HBMConfig.bandwidth`: 0.67 TB/s for HBM3, 1 TB/s for HBM3E and 2 TB/s for HBM4, so that five HBM3 stacks are the 3.35 TB/s of the baseline), and its energy per bit is that of the generation (3.9, 3.0 and 2.2 pJ/bit):
+
+| Stacks | 1 | 2 | 3 | 4 | 5 | 6 |
+|---|---|---|---|---|---|---|
+| HBM3 (TB/s) | 0.67 | 1.34 | 2.01 | 2.68 | 3.35 (baseline) | 4.02 |
+| HBM3E (TB/s) | 1 | 2 | 3 | 4 | 5 | 6 |
+| HBM4 (TB/s) | 2 | 4 | 6 | 8 | 10 | 12 |
+| Added area (mm²) | -64.8 | -48.6 | -32.4 | -16.2 | 0 | 16.2 |
+
+**What moved against the earlier extended grid.** The earlier extended grid had nine target bandwidths (1.5, 2.5, 3.35, 4.02, 4.8, 6, 8, 10 and 12 TB/s), each realized with the oldest generation that reaches it. Of these, 1.5, 2.5 and 4.8 TB/s are not multiples of a stack bandwidth and are no longer in the grid; the configurations at 3.35, 4.02, 6, 8, 10 and 12 TB/s are unchanged (five HBM3 stacks, six HBM3 stacks, six HBM3E stacks, and four, five and six HBM4 stacks). The grid gains the bandwidths 0.67, 1, 1.34, 2, 2.01, 2.68, 3, 4 and 5 TB/s, of which 2, 4 and 6 TB/s are reached by two generations (HBM3E and HBM4, with different energy per byte and stack count); a design is therefore identified by its generation and stack count and not by its bandwidth. The original grid is unchanged and keeps its five bandwidths and their realization (`--grid original`). Three further rules differ from the earlier grid. First, on the extended grid every configuration other than the baseline's five HBM3 stacks is higher HBM bandwidth, including one with less bandwidth, and a design is below the baseline (`downgrade`) if its bandwidth is below 3.35 TB/s; on the original grid higher HBM bandwidth is a bandwidth above 3.35 TB/s, and a lower bandwidth is only a downgrade, as before. Second, the area budget is charged `area_charged_mm2`, the added area with no credit for less SRAM (the 32 MiB size against the baseline's 37.5 MiB) or fewer HBM stacks than the baseline's five; the column `added_area_mm2` keeps its signed value (negative for fewer than five stacks or less SRAM). Third, ties of the energy-per-token and energy-delay rankings are broken by throughput and then by the charged area (main used throughput for the energy ranking), and those of the throughput ranking by energy per token and then by the charged area.
+
+HBM capacity stays at 192 GB per chip at every configuration, so it is not tied to the stack count. HBM background power is unchanged because it follows the fixed capacity, and the capacity per stack that fewer stacks would need (for example 48 GB with four) is not checked against any stack specification. The energy per byte read follows the generation (2.2 pJ/bit for HBM4 against 3.9 pJ/bit for HBM3).
+
+Two further inputs were added. Peak compute is a grid field (`peak_flops`, in FLOP/s per chip) whose only value in both grids is the baseline 989 TFLOP/s; designs at different peak compute are selected separately. The chip count is a grid field (`n_chips`, 1, 2, 4 or 8, default 1): every design of a sweep is evaluated on exactly that many chips, so the chip count is a fixed system size and not a maximum, and a design whose weights and KV cache do not fit in the HBM of those chips is infeasible. With $n$ chips, HBM capacity, HBM bandwidth, SRAM capacity, SRAM bandwidth and peak compute are $n$ times the per-chip values (ideal scaling, with the weights and the KV cache spread evenly over the chips). Communication between chips is not modelled, so multi-chip speeds are upper bounds. Energy per byte and per FLOP are unchanged, while SRAM leakage and HBM background power are paid by all $n$ chips for the whole step. Area is reported per chip and is not summed over chips, and `power_w` is the total over all chips. Three columns are appended to `sweep.csv` and `best_by_budget.csv`: `peak_tflops`, `n_chips` and `area_charged_mm2`. The selection functions (best design per budget, winning class, Pareto fronts and the sensitivity analysis) consider the feasible designs of one sweep, hence of one chip count. Sweeps of different chip counts are never combined, so a winner is never chosen across different chip counts, and a speedup is always taken against the baseline design on the same number of chips. `python -m kvroofline.dse --chips 2` writes the sweep on two chips.
+
+**Reproduction.** Every check below was run on the branch with the commands shown.
+
+1. `python -m kvroofline.dse --grid original` gives 179,200 designs and 6,528 selections. In both `sweep.csv` and `best_by_budget.csv` the header of main is a prefix of the new header (the three appended columns are `peak_tflops`, `n_chips` and `area_charged_mm2`), and in every row (179,200 and 6,528 rows) the text of every original column equals that of main. The files are not byte-identical only because of the appended columns.
+2. `python -m kvroofline.dse.sensitivity` writes a `sensitivity.csv` that is byte-identical to that of main, and its printed table and the output of `python -m kvroofline.dse.attention_report` are identical, apart from the output path in the last line.
+3. The default sweep (extended grid, one chip) writes 645,120 designs, of which 417,312 are feasible, and 6,528 selections. `python -m kvroofline.dse --chips 2` writes 645,120 designs, of which 506,016 are feasible, and 7,808 selections. Compared with the extended sweep before this change (322,560 designs, nine target bandwidths), the 215,040 rows of the six configurations that both grids contain (3.35, 4.02, 6, 8, 10 and 12 TB/s) are identical in all 32 columns of the earlier file, and `best_by_budget.csv` has the same 6,528 selection keys. In 64 of the selections the chosen design differs: all are Llama-3-8B at 2K and batch 256 (compute-bound), the class of all designs together (not a single class), for the throughput and energy objectives, and in all 64 the design has the same throughput and energy per token as before. The new configuration of three HBM4 stacks (6 TB/s) ties with four HBM4 stacks (8 TB/s) on both and on the charged area (3.0 mm², the dequantization hardware), and comes first in the order of the grid. The single-class winner is the same in all 6,528 selections. Removing the area credit for the 32 MiB SRAM (below the baseline's 37.5 MiB) changes only the column `area_charged_mm2` of 92,160 rows of `sweep.csv` (those with 32 MiB), and leaves the extended `best_by_budget.csv` byte-identical; the original grid still reproduces main (item 1).
+4. The map of the original grid with the default constraints equals the map of Section 4.1 in all 80 cells (winning class, speedup and whether the baseline fits), computed from the `sweep.csv` and `best_by_budget.csv` of main. The map of the extended grid with the generations HBM3 and HBM3E equals it in the same three respects, and the default map of the extended grid (all generations) equals the default map of the extended grid before this change in the winning class, speedup and binding limit of all 80 cells (Section 4.8).
+5. The tests number 451 (Section 1). Those that exercised the smallest-chip-count rule and the `fits_one_chip` column were rewritten for the fixed chip count, and those that exercised target bandwidths on the extended grid for its configurations.
+
+**Higher HBM bandwidth.** At 12 TB/s the gain of higher HBM bandwidth over the baseline is 3.58× at most (12 / 3.35 = 3.58), against 1.79× at 6 TB/s. It is 3.56× to 3.58× in all 44 workloads that fit on the baseline (28 for Llama-3-8B and 16 for Llama-3-70B), at every area budget and SRAM bandwidth, and the best HBM-only design is the 12 TB/s one (six HBM4 stacks) in all of them, computed from the `sweep.csv` and `best_by_budget.csv` of the default sweep. The gain stays at the 12 / 3.35 ratio because the HBM remains the limiter of every one of these workloads at 12 TB/s (the ridge point is then 82 FLOP/B). The cost is 16.2 mm² of added area for six HBM4 stacks.
+
+**Regime map.** The map below is the throughput-ranked map of Section 4.1 (SRAM bandwidth 5.5 TB/s, area budget 100 mm²) for the extended grid and single-chip designs. The maps are again identical at area budgets of 50, 100, 200 and 400 mm² and at SRAM bandwidths of 3.8, 5.5, 8 and 16 TB/s. The original map, regenerated from the sweep of main, equals the tables of Section 4.1 in every line.
+
+**Llama-3-8B**
+
+| Context | B=1 | B=4 | B=16 | B=64 | B=256 |
+|---|---|---|---|---|---|
+| 2K | HBM (3.6×) | HBM (3.6×) | HBM (3.6×) | HBM (3.6×) | HBM (3.6×) |
+| 4K | HBM (3.6×) | HBM (3.6×) | HBM (3.6×) | HBM (3.6×) | KV (5.8×) |
+| 8K | HBM (3.6×) | HBM (3.6×) | HBM (3.6×) | KV (4.4×) | KV (needed to fit) |
+| 16K | HBM (3.6×) | HBM (3.6×) | HBM (3.6×) | KV (7.4×) | KV (needed to fit) |
+| 32K | HBM (3.6×) | HBM (3.6×) | KV (4.7×) | KV (needed to fit) | does not fit |
+| 64K | HBM (3.6×) | HBM (3.6×) | KV (7.8×) | KV (needed to fit) | does not fit |
+| 128K | HBM (3.6×) | KV (4.8×) | KV (needed to fit) | does not fit | does not fit |
+| 256K | HBM (3.6×) | KV (8.0×) | KV (needed to fit) | does not fit | does not fit |
+
+**Llama-3-70B**
+
+| Context | B=1 | B=4 | B=16 | B=64 | B=256 |
+|---|---|---|---|---|---|
+| 2K | HBM (3.6×) | HBM (3.6×) | HBM (3.6×) | HBM (3.6×) | KV (needed to fit) |
+| 4K | HBM (3.6×) | HBM (3.6×) | HBM (3.6×) | KV (needed to fit) | does not fit |
+| 8K | HBM (3.6×) | HBM (3.6×) | HBM (3.6×) | KV (needed to fit) | does not fit |
+| 16K | HBM (3.6×) | HBM (3.6×) | KV (needed to fit) | does not fit | does not fit |
+| 32K | HBM (3.6×) | HBM (3.6×) | KV (needed to fit) | does not fit | does not fit |
+| 64K | HBM (3.6×) | KV (needed to fit) | does not fit | does not fit | does not fit |
+| 128K | HBM (3.6×) | KV (needed to fit) | does not fit | does not fit | does not fit |
+| 256K | KV (needed to fit) | does not fit | does not fit | does not fit | does not fit |
+
+Of the 34 Llama-3-8B cells with at least one single-chip design, 9 change winner, all from KV compression to higher HBM bandwidth (2K at B=64 and B=256, 4K at B=64, 8K and 16K at B=16, 32K and 64K at B=4, and 128K and 256K at B=1). In these cells the gain of KV compression was between 1.8× and 3.3×, below the 3.58× of higher HBM bandwidth. None of the 24 Llama-3-70B cells with a single-chip design changes winner: where the baseline fits, higher HBM bandwidth already won, and elsewhere only compression fits on one chip. The cells that do not fit on one chip (6 for Llama-3-8B and 16 for Llama-3-70B) are unchanged. The speedups of KV compression in the cells it still wins are those of Section 4.1, because the KV-compression class keeps the baseline HBM. In workloads that fit on the baseline, KV compression now wins only where it gains more than 3.58×, instead of more than 1.79×.
+
+**Chip count.** The table gives the number of the 40 workloads per model (8 contexts and 5 batch sizes) by the chip count that the weights and KV cache need, for BF16 KV with dense reads and for 2-bit KIVI, the format with the smallest footprint. Sparse reads do not change the footprint.
+
+| Model | KV format | One chip | 2, 4 or 8 chips | More than 8 chips |
+|---|---|---|---|---|
+| Llama-3-8B | BF16 | 28 | 8 | 4 |
+| Llama-3-8B | 2-bit KIVI | 34 | 5 | 1 |
+| Llama-3-70B | BF16 | 16 | 18 | 6 |
+| Llama-3-70B | 2-bit KIVI | 24 | 14 | 2 |
+
+At BF16, 8 Llama-3-8B and 18 Llama-3-70B workloads therefore need more than one chip and fit within 8. With the best compression, 5 and 14 workloads still need more than one chip. These workloads are shown as "does not fit" or "needed to fit" in the single-chip map. Section 4.8 shows the maps for one and for two chips side by side, as a statement about each chip count and not as a ranking across them.
+
+### 4.7 Governing ratios, boundaries and ceilings
+
+The closed forms of Section 4 of `docs/phase1-plan.md` are implemented in `kvroofline/analysis/` and compared with the model and with every design of the extended sweep (645,120 designs, each on the smallest chip count that holds it; this is a convention of the verification, since a sweep uses one fixed chip count; the energy and area of a design are transcribed with its HBM generation and stack count). In addition, every design at the SRAM bandwidth of 5.5 TB/s is transcribed on 2, 4 and 8 chips (161,280 designs each; largest relative error of throughput and energy per token 6.5e-16, 6.5e-16 and 6.7e-16). Assumptions as in the model: BF16 weights ($W = 2N$), $\eta = 1$ unless stated, uniform KV access, the summed two-tier bound, ideal scaling over $n$ chips, nominal cost parameters. All numbers are model predictions.
+
+```
+python -m kvroofline.analysis              # tables of this section (closed forms only)
+python -m kvroofline.analysis --full       # bottleneck sequence of all formats and sparse-read budgets, as CSV
+python -m kvroofline.dse.verify_analysis   # verification, about 50 s; --check exits with status 1 on a failed check
+```
+
+Figures come from the first command unless a verification section is cited in parentheses.
+
+#### Expressions
+
+$b$ is the KV bytes per token in BF16, $g = H_Q/H_{KV}$, $s(C)$ the stored-size factor and $f(C)$ the read fraction of the KV format. $s$ includes group metadata and the 128-token full-precision residual window; $f$ includes the dense layers and page metadata of Quest, so it has a floor (0.121 for Llama-3-8B, 0.086 for Llama-3-70B, from `ratios` at $C = 10^9$). Their definitions are in the docstring of `analysis/ratios.py`. Then $F = B\,C\,b\,s$ and $K = F f$ equal the model's values, and
+
+$$\rho = \frac{K}{W}, \qquad \varphi = \frac{W + F}{n\,\text{Cap}}, \qquad I = \frac{B + I_{kv}\rho}{1 + \rho}, \qquad R = \frac{P}{BW}, \qquad I_{kv} = \frac{g}{s} + I_{dq},$$
+
+with $R$ the ridge point and $I_{dq}$ the dequantization FLOP per KV byte (5.3 FLOP/B for 2-bit KIVI at 128K; the plan's $I_{kv} = g/s$ omits it, the model counts it). A workload enters through $\rho$, $\varphi$ and $B/R$; a design through the byte reduction $r = 1/(sf)$, the HBM bandwidth factor $k$, the SRAM hit share $h$ and speed ratio $q$, and $I_{kv}$. In units of $W/(n\,BW)$ the step time is $\tau = \max(\tau_c,\ 1 + \rho(1-h) + \rho h/q)$ with $\tau_c = (B + I_{kv}\rho)/R$, and $t = \tau W/(n\,BW\,\eta)$.
+
+| Boundary | Closed form | Note |
+|---|---|---|
+| $C_1$ ($\rho = 1$) | $W/(B\,b\,s\,f)$ | Linear in $C$ for dense reads (Singh's crossover), piecewise quadratic for Quest |
+| $C_2$ ($\varphi = 1$) | $(n\,\text{Cap} - W)/(B\,b\,s)$ | Sparse reads do not move it. Dense reads: $\rho = (n\,\text{Cap} - W)/W$ at the wall, 0.360 for Llama-3-70B on one chip, 10.96 for Llama-3-8B |
+| $C_3$ | Largest published-range context | At a score kept of 0.98 or 0.95; a grid value $2048 \cdot 2^j$ |
+| Compute | $\rho \le (B - R)/(R - I_{kv})$ | Needs $B > R$, as $I_{kv} \le 47.9$ FLOP/B (2-bit KIVI, Llama-3-70B, 256K) $< R$. $C_{\text{comp}}$: largest context at a given $B$. $C_\infty = W/(b\,s\,f\,(R - I_{kv}))$: above it no batch size is compute-bound. $C_\infty^{\text{fit}}$: the same for batch sizes that fit in HBM on $n$ chips |
+| Switch point $\rho^*$ | $(k-1)/(1 - k/r)$, $r > k$ | Traffic ratio above which KV compression beats higher HBM bandwidth. Tends to $k - 1$ as $r$ grows; 1 only for $k = 2$ |
+
+| Intervention | Speedup | Ceiling |
+|---|---|---|
+| Higher HBM bandwidth (factor $k$) | $\max(\tau_c, \tau_0)/\max(\tau_c, (1+\rho(1-h))/k + \rho h/q)$ | $\min(k, \tau_0/\tau_c)$ |
+| KV compression | $(1 + \rho)/(1 + \rho/r)$ | $1 + \rho$ as $r \to \infty$ |
+| Larger SRAM | $\tau_0/(1 + \rho - \rho h(1 - 1/q))$ | $h = 1$: $(1 + \rho)/(1 + \rho/q)$, at most $q$ |
+| Any design at factor $k$ | One step-time expression with the changed terms substituted | $\min(k\tau_0,\ \tau_0 R/B)$ |
+
+While the step is memory-bound, higher HBM bandwidth and KV compression multiply, $S = k(1+\rho)/(1+\rho/r)$; they interact only through the SRAM tier and the compute bound.
+
+**Larger SRAM (dense reads only).** The SRAM serves $hK = \min(F, S_{\text{SRAM}})$ bytes, so with $x = S_{\text{SRAM}}/W$ the gain is $G = (1 + \rho - x_0(1 - 1/q))/(1 + \rho - x(1 - 1/q))$, largest at $F = S_{\text{SRAM}}$: $G_{\max} = (1 + x - x_0(1 - 1/q))/(1 + x/q)$. With sparse reads $hK = f\min(F, S_{\text{SRAM}})$, so $x$ becomes $fx$; the SRAM formulas in the code are labelled dense-only. $q$ is stated against the 3.35 TB/s baseline; against 12 TB/s HBM, three of the four SRAM bandwidths of the sweep (3.8, 5.5, 8 and 16 TB/s) have $q < 1$ (0.32, 0.46, 0.67, 1.33).
+
+**Energy per token.** $E_{\text{tok}} = e_h W/B + k_{\text{req}}[e_h(1-h) + e_s h + e_d I_{dq}] + e_c(W + I_{\text{attn}}k_{\text{req}}) + P_{\text{static}}\,t/B$ with $k_{\text{req}} = C\,b\,s\,f$. As $B \to \infty$ the weight term and $h$ vanish and $t/B \to \max((W + I_{kv}k_{\text{req}})/P,\ k_{\text{req}}/BW)/(n\eta)$: the floor consists of KV reads, compute and a static part, which the plan's description omits and which scales with $1/\eta$. The energy reduction of compression has the Amdahl form $(w + \kappa_{\text{base}})/(w + \kappa_{\text{design}})$. Improvement per mm² and per W uses $\iota = I_{\text{HBM}}/R$, with $I_{\text{HBM}}$ counting only the KV bytes that miss SRAM (`Ratios.intensity_over_ridge` counts all); a quotient per added unit is "none" for a design that adds none or removes some. Model-side moves are in the docstring of `analysis/model_moves.py`.
+
+#### Verification
+
+`verify_analysis` separates three kinds of check. A **transcription check** recomputes a quantity from the same inputs and expressions as the model; agreement to rounding shows a correct transcription and does not test the model. An **independent check** reaches the quantity through the model by another route. An identity cannot fail and is not evidence.
+
+| Quantity | Kind | Result (verification section) |
+|---|---|---|
+| Throughput, step times, energy terms, hit share, FLOP per HBM byte; 645,120 designs | Transcription | Largest relative error 7.8e-16 (1) |
+| Energy floor against `step_energy` of `evaluate_decode` at $B = 10^9$ | Independent | 5 workloads, including $\eta = 0.5$ (745.0 mJ for Llama-3-8B, 128K), 4 chips and a compute-bound floor: at most 2.3e-8 (6) |
+| $C_{\text{comp}}$ (10 values), $C_\infty$ (16) by bisection on the limiter of `evaluate_decode`, SRAM removed | Independent | Within 1 token; the baseline SRAM shifts $C_{\text{comp}}$ by 1 token (6) |
+| $C_\infty^{\text{fit}}$ (32) by bisection on the smallest compute-bound batch and the model's capacity check | Independent | Fits 5% below the limit, not 5% above it, in all 32 (6) |
+| $\rho^*$ by bisection on the winner of `evaluate_decode` at continuous context | Independent | $\rho/\rho^* - 1$ at the switch at most 8.8e-4 ($k = 1.79$) and 9.0e-5 ($k = 3.58$); in all grid contexts to 32K inside the published accuracy range the model winner agrees with $\rho > \rho^*$ (6) |
+| KV compression speedup without SRAM, through `evaluate_decode` | Independent | 560 designs, deviation $\pm 4.4$e-16 (6) |
+| Regime map against $\rho^*$ | Independent (the winner is the sweep's selection) | 0 of 80 workloads differ, for $k = 1.79$ and $3.58$ (5) |
+| Improvement, finite differences | Identity, except the SRAM derivative | Derivative against the finite difference of adjacent sizes: 3.4e-5 (9) |
+
+The remaining items are measurements. Each simplification of the closed forms changes the step time of feasible designs by at most: $s = b_{\text{eff}}/16$ (no window) 11.1%; $s = \text{bits}/16$ 33.3%; $f = k_{\text{tok}}/C$ (sparse-read budget over context) 87.9%; no attention FLOP 25.5%; no dequantization FLOP 4.5%; SRAM ignored 11.9%; overlapped instead of summed bound 17.4%; compute ignored 63.4%; $n$ chips against $n$ times one chip 1.9% (2).
+
+**Collapse.** For the 2,640 designs that use KV compression alone, the sweep speedup lies −0.14% to +0.08% from $(1+\rho)/(1+\rho/r)$ with the exact $r$ (the definition of $r$). The spread is the SRAM tier: through `evaluate_decode` it is zero without SRAM and −0.07% to +0.04% with the baseline SRAM at 5.5 TB/s. The informative result is that the nominal $r$ (bits/16, $k_{\text{tok}}/C$) does not collapse the points: up to 50% (BF16 with Quest 1K), 37% (INT8 with Quest), 27% (2-bit KIVI), 11% (INT8) (3). The largest speedups are 7.96 (Llama-3-8B, $\rho = 8.56$, ceiling 9.56) and 1.297 (Llama-3-70B, $\rho = 0.304$, ceiling 1.304).
+
+**Ceilings** follow from the definitions ($S \le \tau_0 \le 1 + \rho$), so only the closest approach is informative: higher HBM bandwidth 0.99999 of its ceiling (smallest 0.9945, as the SRAM bandwidth does not scale); KV compression 0.9993 of $1 + \rho$ and 0.978 of the attainable gain; larger SRAM 1.0 (reached where $F = S_{\text{SRAM}}$; 1.05022 at 1 GiB and 16 TB/s); any design 0.99986 (4).
+
+**Regime map.** The prediction (capacity wall, then $\rho$ against $\rho^*$ with $r$ the best byte reduction of the grid) equals the map in all 80 workloads for the generations HBM3 and HBM3E (bandwidth to 6 TB/s, $k = 1.79$) and for all three generations (to 12 TB/s, $k = 3.58$). Only 28 Llama-3-8B workloads with a fitting baseline are informative; for Llama-3-70B $\rho \le 0.36$ lies below every $\rho^*$. The map confirms $\rho^*$ to within 1.2% at $k = 1.79$ (B=64, 2K) and within about 22% at $k = 3.58$ (B=256, 2K): the closest workloads have $\rho$ and $\rho^*$ differing by factors of 1.012 and 1.22. At B=256, $C_1 = 479$ lies below the grid. For Llama-3-8B, with unrestricted $r$ as the map ranks (5):
+
+| Batch | $C_1$ | First grid context won by KV compression ($k = 1.79$) | Switch context | First grid context ($k = 3.58$) | Switch context |
+|---|---|---|---|---|---|
+| 1 | 122,528 | 131,072 | 101,396 | none (to 256K) | beyond the grid |
+| 4 | 30,632 | 32,768 | 25,626 | 131,072 | 86,853 |
+| 16 | 7,658 | 8,192 | 6,702 | 32,768 | 22,293 |
+| 64 | 1,915 | 2,048 | 2,031 | 8,192 | 6,195 |
+| 256 | 479 | 2,048 | 851 (below the grid) | 4,096 | 2,268 |
+
+#### Tables
+
+Bottleneck sequence, dense reads: $C_1$ / $C_2$ on one chip / $C_3$ at a score kept of 0.98, in tokens, and the order of the three. "-": no accuracy limit. Other formats and Quest budgets: `--full`.
+
+| Model, batch | BF16 | INT2-KIVI |
+|---|---|---|
+| Llama-3-8B, 1 | 122,528 / 1,342,316 / - : C1<C2 | 652,928 / 7,158,462 / 16,384 : C3<C1<C2 |
+| Llama-3-8B, 16 | 7,658 / 83,895 / - : C1<C2 | 40,288 / 446,884 / 16,384 : C3<C1<C2 |
+| Llama-3-8B, 256 | 479 / 5,243 / - : C1<C2 | 1,998 / 27,410 / 16,384 : C1<C3<C2 |
+| Llama-3-70B, 1 | 430,908 / 155,029 / - : C2<C1 | 2,297,622 / 826,268 / 16,384 : C3<C2<C1 |
+| Llama-3-70B, 16 | 26,932 / 9,689 / - : C2<C1 | 143,081 / 51,122 / 16,384 : C3<C2<C1 |
+| Llama-3-70B, 256 | 1,683 / 606 / - : C2<C1 | 8,423 / 2,675 / 16,384 : C2<C1<C3 |
+
+Baseline ratios and ceilings (BF16, dense reads), $k = 12/3.35$:
+
+| Workload | $\rho$ | $\varphi$ | $I/R$ | KV compression | Higher HBM bandwidth | Larger SRAM ($h = 1$) |
+|---|---|---|---|---|---|---|
+| Llama-3-8B, 8K, B=1 | 0.067 | 0.089 | 0.0040 | 1.067 | 3.582 | 1.0242 |
+| Llama-3-8B, 32K, B=16 | 4.279 | 0.442 | 0.0212 | 5.279 | 3.582 | 1.4636 |
+| Llama-3-70B, 32K, B=4 | 0.304 | 0.959 | 0.0167 | 1.304 | 3.582 | 1.1002 |
+
+Switch point $\rho^*$ as a function of $r$, and for Llama-3-8B the best $r$ of the grid at a context inside the published accuracy range (score kept 0.98) and without the restriction. $r = 1$: no design inside the range, no switch point.
+
+| $r$ | 4 | 6 | 8 | 16 | 40 | $\infty$ |
+|---|---|---|---|---|---|---|
+| $\rho^*$, $k = 1.79$ | 1.43 | 1.13 | 1.02 | 0.89 | 0.83 | 0.79 |
+| $\rho^*$, $k = 3.58$ | 24.71 | 6.41 | 4.68 | 3.33 | 2.84 | 2.58 |
+
+| Context | $r$ in range | $\rho^*$ ($k = 1.79$ / $3.58$) | $r$ unrestricted | $\rho^*$ ($k = 1.79$ / $3.58$) |
+|---|---|---|---|---|
+| 2,048 | 4.20 | 1.38 / 17.63 | 7.11 | 1.06 / 5.20 |
+| 8,192 | 8.47 | 1.00 / 4.47 | 20.96 | 0.86 / 3.11 |
+| 32,768 | 22.01 | 0.86 / 3.08 | 34.87 | 0.83 / 2.88 |
+| 131,072 | 1.00 | none / none | 41.36 | 0.83 / 2.83 |
+
+$C_\infty$ at 12 TB/s ($R = 82.4$) and the largest context at which the smallest compute-bound batch fits in HBM on 8 chips and on 1 chip, in tokens (continuous batch size; integer batch sizes lower the limit slightly):
+
+| Model | KV format | $C_\infty$ | 8 chips | 1 chip |
+|---|---|---|---|---|
+| Llama-3-8B | BF16 | 1,563 | 1,545 | 1,425 |
+| Llama-3-8B | 2-bit KIVI + Quest 1K | 87,963 | 77,841 | 41,270 |
+| Llama-3-70B | BF16 | 5,790 | 5,206 | 1,419 |
+| Llama-3-70B | 2-bit KIVI + Quest 1K | 764,033 | 199,537 | 9,169 |
+
+Capacity wall $C_2$ by chip count (batch 16, 192 GB per chip), in tokens:
+
+| Model | KV format | 1 chip | 2 chips | 4 chips | 8 chips |
+|---|---|---|---|---|---|
+| Llama-3-8B | BF16 | 83,895 | 175,447 | 358,553 | 724,764 |
+| Llama-3-8B | INT2-KIVI | 446,884 | 935,165 | 1,911,728 | 3,864,853 |
+| Llama-3-70B | BF16 | 9,689 | 46,310 | 119,553 | 266,037 |
+| Llama-3-70B | INT2-KIVI | 51,122 | 246,434 | 637,059 | 1,418,309 |
+
+Larger SRAM: hit share $h$ needed for a gain $G$ over a baseline without SRAM, and the SRAM size at $q = 4.78$ (16 TB/s). "none": not reachable even at $h = 1$.
+
+| Workload | $\rho$ | $G$ | $h$ at $q = 1.64$ | $h$ at $q = 4.78$ | $q$ needed at $h = 1$ | SRAM size at $q = 4.78$ |
+|---|---|---|---|---|---|---|
+| Llama-3-8B, 32K, B=16 | 4.28 | 1.2 | 0.53 | 0.26 | 1.26 | 16.6 GiB |
+| Llama-3-8B, 32K, B=16 | 4.28 | 2.0 | none | 0.78 | 2.61 | 49.9 GiB |
+| Llama-3-70B, 32K, B=4 | 0.30 | 1.2 | none | 0.90 | 3.50 | 36.2 GiB |
+| Llama-3-70B, 32K, B=4 | 0.30 | 2.0 | none | none | none | none |
+
+Improvement per added mm² and per added W over the baseline, Llama-3-8B, 32K, B=16, SRAM bandwidth 5.5 TB/s (closed-form designs; 4.8 TB/s is a bandwidth of the original grid, realized with five HBM3E stacks). $S$ is the speedup, $\iota$ gain the ratio of $I_{\text{HBM}}/R$ of the design to that of the baseline, $dA$ the added area, $dP$ the change in average power, $dE$ the change in energy per token (mJ). "none": no area or power added, or some removed.
+
+| Design | $S$ | $\iota$ gain | $dA$ (mm²) | $dP$ (W) | $(S-1)$ per mm² | $dE$ per mm² | $d\iota$ per W |
+|---|---|---|---|---|---|---|---|
+| HBM 4.8 TB/s (5 HBM3E) | 1.433 | 1.433 | 0.0 | 17.1 | none | none | 0.000537 |
+| HBM 8 TB/s (4 HBM4) | 2.387 | 2.388 | -16.2 | 56.9 | none | none | 0.000518 |
+| HBM 12 TB/s (6 HBM4) | 3.579 | 3.582 | 16.2 | 145.0 | 0.159 | -5.47 | 0.000379 |
+| INT4 | 2.248 | 2.538 | 3.0 | 22.9 | 0.416 | -33.8 | 0.00143 |
+| Quest 1K | 3.212 | 1.801 | 0.0 | 12.0 | none | none | 0.00142 |
+| 2-bit KIVI + Quest 1K | 4.702 | 2.728 | 3.0 | 25.8 | 1.23 | -52.7 | 0.00142 |
+| SRAM +1 GiB | 1.005 | 1.012 | 355.1 | 29.0 | 1.35e-05 | 0.126 | 9.06e-06 |
+
+The $\iota$ gain equals $S$ for higher HBM bandwidth. For quantization it exceeds $S$ because dequantization adds FLOPs and so inflates $I/R$ (2.54 against 2.25 for INT4); for sparse reads it is below $S$ because attention FLOPs are removed (1.80 against 3.21).
+
+#### Answers to the questions of the plan
+
+1. **Why does higher HBM bandwidth win at short context and small batch, and why is its gain 1.8×?** While the step is memory-bound $S = k$, whereas compression gains at most $1 + \rho$: 1.067 for Llama-3-8B at 8K and B=1. The 1.8× is $k = 6/3.35 = 1.79$, the top of the original grid. At the stack limit $k = 3.58$; in the sweep $S$ divided by its ceiling lies between 0.9945 and 1.0.
+2. **Why does KV compression win at long context or large batch, and where is the boundary?** The regimes are limit-based ($C_1$, $C_2$). Compression beats higher HBM bandwidth above $\rho^*$ and is needed where $C > C_2$. Inside the published accuracy range, $\rho^*$ for Llama-3-8B at 2K to 32K is 0.86 to 1.38 at $k = 1.79$ and 3.1 to 17.6 at $k = 3.58$; above 32K there is none. Unrestricted: 0.83 to 1.06 and 2.8 to 5.2.
+3. **Why does Llama-3-70B gain less from compression than Llama-3-8B?** At equal $C \cdot B$ the traffic ratio of Llama-3-70B is 0.284 times that of Llama-3-8B ($b$ is 2.50 times and $W$ 8.79 times larger), and the ceiling is $1 + \rho$. The sweep maxima are 1.297 (at $\rho = 0.304$) and 7.96 (at $\rho = 8.56$).
+4. **Why is the SRAM gain at most 1.05×, and what would raise it?** For 1 GiB and Llama-3-8B, $x = 0.067$ and $G_{\max} = 1.0502$ at $q = 4.78$, the sweep maximum. The 1.65 ceiling is $G_{\max}$ at $x = 1$, $q = 4.78$: $S_{\text{SRAM}} = W = 16.1$ GB, about 5,500 mm² at 0.36 mm² per MiB. With the whole cache in SRAM the gain is $(1+\rho)/(1+\rho/q)$: 2.78 for Llama-3-8B, 32K, B=16, and at most $q$.
+5. **Why does energy per token reach a floor as batch grows?** The weight term falls as $1/B$; KV reads, compute and their static energy are paid per request. For Llama-3-8B at 128K in BF16 the floor is 670.6 mJ (KV 536.0, compute 60.2, static 74.4). It is approached within 1.3% at B=64 on 8 chips (679.4 mJ); 672.8 mJ at B=256 is not feasible (cache 4.00 TiB, 8 chips hold 1.40 TiB).
+6. **Why does area not separate designs, and which limit does?** In this cost model an HBM stack adds 16.2 mm² (PHY and controller; 8 TB/s has one stack fewer than the baseline), dequantization 3 mm² and sparse reads none; only larger SRAM costs area (355 mm² per GiB). No area budget of 50 to 400 mm² separates designs: a property of the cost model. $C_2$, the stack limit (which sets $k$) and $C_3$ do.
+7. **In which order do the limits bind as context grows?** It depends on model, KV format and batch size (table). Llama-3-8B in BF16: $C_1 < C_2$. Llama-3-70B in BF16: $C_2 < C_1$ at every batch size, so on one chip it has no KV-traffic-bound regime ($\rho = 0.360$ at the wall). With 2-bit KIVI, $C_3$ binds first at small batch size (B=1 and 16) and $C_1$ first at B=256 for Llama-3-8B.
+8. **Where does the premise of the problem statement hold?** A step is compute-bound only if $B > R$ and $\rho$ is small; the shift to KV-traffic-bound occurs at $C_{\text{comp}}$ (144 to 3,926 tokens at B=256, for the HBM bandwidths of 5 to 12 TB/s at which designs of the sweep are compute-bound). On the baseline ($R = 295$) it never occurs in the grid. Of 9,829 compute-bound designs, 2,383 are feasible on one chip, 6,522 on 2 to 8 (upper bounds, no communication), 924 on none; capacity cuts $C_\infty$ (table).
+9. **Which design wins in each workload under constraints, and which limit binds it?** Answered by the regime maps of Section 4.8.
+
+**Differences from the plan and from `MAIN.md`.** The plan was corrected in the same change; the items record what the results contradicted.
+
+- An earlier version of plan Section 4.3 stated that speedups do not multiply. Higher HBM bandwidth and KV compression multiply while memory-bound: Llama-3-8B, 32K, B=16, 2-bit KIVI with Quest 1K at 12 TB/s gives 16.833 against a product of 16.830. At 2K and B=256 the compressed step is compute-bound: 5.804 against 11.802.
+- An earlier version of plan Section 4.2 stated that long context is never compute-bound. The statement was imprecise: it requires $B > R$, and $C_\infty$ ranges from 1,563 tokens (Llama-3-8B, BF16, 12 TB/s) to 764,033, limited by capacity as above.
+- Plan check 5 expected the winner to change at $C_1$. This holds for the original grid; in the extended grid the switch is at $\rho^*$: 3.1 to 17.6 inside the published accuracy range (Llama-3-8B, 2K to 32K), 2.84 to 4.74 unrestricted (B=4 to 256).
+- The plan's factor of about 17 between attention and weight FLOPs for Llama-3-8B at 128K is 4.28 (BF16, dense reads, `ratios`).
+- `MAIN.md` stated that decode is memory-bound at every batch size; this holds for the baseline chip, while the 9,829 compute-bound designs have HBM bandwidth of 5 TB/s or more.
+- `MAIN.md` stated at most 1.05× for larger SRAM (the grid's largest SRAM and SRAM bandwidth; ceiling 1.65 at $x = 1$) and 673 mJ at B=256 (not feasible; floor 670.6 mJ).
+
+### 4.8 Regime maps under constraints
+
+A regime map gives, for every workload, the winning design under a set of constraints and the limit that binds it (`kvroofline/dse/maps.py`, command `python -m kvroofline.dse.maps`). The SRAM bandwidth is 5.5 TB/s as in Section 4.1, and all speeds are model predictions at $\eta = 1$. A constraint set is a choice of values of the constraints, named by what it allows (HBM3 only, up to HBM3E, up to HBM4), not by a hardware roadmap. Every count quoted here is printed by `python -m kvroofline.dse.maps --summary` (about 30 seconds; S1 to S9 below are the sections of its output); further definitions are in the docstring of `maps.py`.
+
+**Constraints.** All are optional.
+
+| Constraint | Default | Effect |
+|---|---|---|
+| Area budget | 100 mm² | Excludes designs charged more added area per chip. Less SRAM or fewer HBM stacks than the baseline give no credit in the budget, and the reported `added_area_mm2` keeps its sign. A negative budget is rejected |
+| Maximum HBM stacks | 6 | Configurations with more stacks are not available |
+| Allowed HBM generations | HBM3, HBM3E, HBM4 | On the extended grid every configuration (generation and stack count) of an allowed generation within the stack limit is available. On the original grid (`--grid original`) a bandwidth is realized with the oldest allowed generation that reaches it |
+| Chip count | 1 | Every design is evaluated on exactly 1, 2, 4 or 8 chips; one map never mixes chip counts |
+| Power cap per chip | none | Excludes designs whose average power (step energy over step time and chip count) exceeds it |
+| Peak compute per chip | 989 TFLOP/s | Sets the ridge point; the energy per FLOP stays the H100 value |
+
+An optional speed target (minimum decode tokens per second per request) excludes slower designs. The rankings are throughput, energy per token and energy-delay product, each with or without the restriction to the published accuracy range (score kept 0.98). Ties are broken by energy per token (throughput ranking) or throughput (the others), then by the charged area.
+
+**Cell content.** A cell shows the winning class (the single class among KV compression, larger SRAM and higher HBM bandwidth whose best design ranks highest, or "combo"), the ranked metric relative to the baseline on the same chips (speedup, or the energy or energy-delay ratio for the other rankings), the binding limit of the winner and, where it ranks higher, the best combined design, that is, the best design over all classes. The binding limit is found by lifting in turn each limit in force (published range, area budget, stack limit, generation set, power cap); the one whose lifting improves the winner most is binding. If none does, it is capacity when BF16 with dense reads does not fit, and otherwise the resource that sets the step time (HBM bandwidth, SRAM, compute) or, for the energy rankings, the largest energy term. An empty cell says why (does not fit, no design allowed, none within range, target not reachable, the last with the limit of the fastest design).
+
+**Designs below the baseline.** On the extended grid every HBM configuration other than the baseline's five HBM3 stacks is higher HBM bandwidth, so a compressed design on fewer stacks is a combination of classes. A design with less HBM bandwidth than the baseline (below 3.35 TB/s) competes only when a power cap is set or the allowed generations and the stack limit exclude the baseline's HBM; otherwise it is excluded, and a cell won by such a design is marked "below base". A design that is below the baseline only in SRAM (32 MiB against 37.5 MiB) never competes (limitations). The maps below contain no below-baseline cell.
+
+**Constraint sets and maps.** One chip, 100 mm² and six stacks, with the generations HBM3 (bandwidths up to 4.02 TB/s), HBM3 and HBM3E (6 TB/s), and all three (12 TB/s), and the second set on two chips. The commands are `python -m kvroofline.dse.maps --range both` with `--generations HBM3`, with `--generations HBM3,HBM3E`, with neither, and with `--generations HBM3,HBM3E --chips 2`. Each table cell is the winning class (H higher HBM bandwidth, K KV compression), its speedup, and after a slash the speedup of the best combined design where it is higher; `K*` means compression is needed to fit (no ratio), `-` does not fit, `n` no design within the published range.
+
+**HBM3 only, no accuracy restriction**
+
+| Context | 8B B=1 | 8B B=4 | 8B B=16 | 8B B=64 | 8B B=256 | 70B B=1 | 70B B=4 | 70B B=16 | 70B B=64 | 70B B=256 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 2K | H1.2/1.2 | H1.2/1.3 | K1.2/1.5 | K1.8/2.2 | K3.3/4.0 | H1.2/1.2 | H1.2/1.2 | H1.2/1.3 | K1.3/1.5 | K* |
+| 4K | H1.2/1.2 | H1.2/1.3 | K1.5/1.8 | K2.7/3.2 | K5.8/7.0 | H1.2/1.2 | H1.2/1.2 | H1.2/1.4 | K* | - |
+| 8K | H1.2/1.3 | K1.3/1.5 | K2.0/2.4 | K4.4/5.3 | K* | H1.2/1.2 | H1.2/1.3 | K1.3/1.5 | K* | - |
+| 16K | H1.2/1.4 | K1.5/1.8 | K2.9/3.5 | K7.4/8.8 | K* | H1.2/1.2 | H1.2/1.4 | K* | - | - |
+| 32K | K1.3/1.5 | K2.0/2.4 | K4.7/5.6 | K* | - | H1.2/1.3 | K1.3/1.6 | K* | - | - |
+| 64K | K1.5/1.8 | K3.0/3.6 | K7.8/9.4 | K* | - | H1.2/1.4 | K* | - | - | - |
+| 128K | K2.0/2.4 | K4.8/5.7 | K* | - | - | K1.3/1.6 | K* | - | - | - |
+| 256K | K3.0/3.6 | K8.0/9.6 | K* | - | - | K* | - | - | - | - |
+
+**HBM3 only, published accuracy range**
+
+| Context | 8B B=1 | 8B B=4 | 8B B=16 | 8B B=64 | 8B B=256 | 70B B=1 | 70B B=4 | 70B B=16 | 70B B=64 | 70B B=256 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 2K | H1.2/1.2 | H1.2/1.3 | H1.2/1.4 | K1.6/2.0 | K2.6/3.1 | H1.2/1.2 | H1.2/1.2 | H1.2/1.3 | K1.2/1.5 | K* |
+| 4K | H1.2/1.2 | H1.2/1.3 | K1.4/1.7 | K2.2/2.6 | K3.4/4.1 | H1.2/1.2 | H1.2/1.2 | H1.2/1.3 | K* | - |
+| 8K | H1.2/1.3 | K1.2/1.5 | K1.8/2.2 | K3.5/4.2 | K* | H1.2/1.2 | H1.2/1.3 | K1.3/1.5 | K* | - |
+| 16K | H1.2/1.3 | K1.5/1.8 | K2.7/3.3 | K6.0/7.2 | K* | H1.2/1.2 | H1.2/1.4 | K* | - | - |
+| 32K | K1.3/1.5 | K2.0/2.4 | K4.4/5.3 | K* | - | H1.2/1.3 | K1.3/1.5 | K* | - | - |
+| 64K | H1.2/1.2 | H1.2/1.2 | H1.2/1.2 | n | - | H1.2/1.2 | n | - | - | - |
+| 128K | H1.2/1.2 | H1.2/1.2 | n | - | - | H1.2/1.2 | n | - | - | - |
+| 256K | H1.2/1.2 | H1.2/1.2 | n | - | - | n | - | - | - | - |
+
+**Up to HBM3E, no accuracy restriction**
+
+| Context | 8B B=1 | 8B B=4 | 8B B=16 | 8B B=64 | 8B B=256 | 70B B=1 | 70B B=4 | 70B B=16 | 70B B=64 | 70B B=256 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 2K | H1.8/1.8 | H1.8/1.9 | H1.8/2.2 | K1.8/3.2 | K3.3/5.8 | H1.8/1.8 | H1.8/1.8 | H1.8/1.9 | H1.8/2.2 | K* |
+| 4K | H1.8/1.8 | H1.8/2.0 | H1.8/2.6 | K2.7/4.8 | K5.8/10.4 | H1.8/1.8 | H1.8/1.9 | H1.8/2.0 | K* | - |
+| 8K | H1.8/1.9 | H1.8/2.2 | K2.0/3.5 | K4.4/7.9 | K* | H1.8/1.8 | H1.8/1.9 | H1.8/2.3 | K* | - |
+| 16K | H1.8/2.0 | H1.8/2.7 | K2.9/5.2 | K7.4/13.2 | K* | H1.8/1.9 | H1.8/2.1 | K* | - | - |
+| 32K | H1.8/2.3 | K2.0/3.6 | K4.7/8.4 | K* | - | H1.8/1.9 | H1.8/2.3 | K* | - | - |
+| 64K | H1.8/2.7 | K3.0/5.3 | K7.8/14.0 | K* | - | H1.8/2.1 | K* | - | - | - |
+| 128K | K2.0/3.6 | K4.8/8.6 | K* | - | - | H1.8/2.3 | K* | - | - | - |
+| 256K | K3.0/5.4 | K8.0/14.3 | K* | - | - | K* | - | - | - | - |
+
+**Up to HBM3E, published accuracy range**
+
+| Context | 8B B=1 | 8B B=4 | 8B B=16 | 8B B=64 | 8B B=256 | 70B B=1 | 70B B=4 | 70B B=16 | 70B B=64 | 70B B=256 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 2K | H1.8/1.8 | H1.8/1.9 | H1.8/2.1 | H1.8/3.0 | K2.6/4.7 | H1.8/1.8 | H1.8/1.8 | H1.8/1.9 | H1.8/2.2 | K* |
+| 4K | H1.8/1.8 | H1.8/2.0 | H1.8/2.5 | K2.2/3.9 | K3.4/6.1 | H1.8/1.8 | H1.8/1.8 | H1.8/2.0 | K* | - |
+| 8K | H1.8/1.9 | H1.8/2.2 | K1.8/3.3 | K3.5/6.3 | K* | H1.8/1.8 | H1.8/1.9 | H1.8/2.3 | K* | - |
+| 16K | H1.8/2.0 | H1.8/2.6 | K2.7/4.9 | K6.0/10.8 | K* | H1.8/1.9 | H1.8/2.0 | K* | - | - |
+| 32K | H1.8/2.2 | K2.0/3.5 | K4.4/7.9 | K* | - | H1.8/1.9 | H1.8/2.3 | K* | - | - |
+| 64K | H1.8 | H1.8 | H1.8 | n | - | H1.8 | n | - | - | - |
+| 128K | H1.8 | H1.8 | n | - | - | H1.8 | n | - | - | - |
+| 256K | H1.8 | H1.8 | n | - | - | n | - | - | - | - |
+
+**Up to HBM4, no accuracy restriction**
+
+| Context | 8B B=1 | 8B B=4 | 8B B=16 | 8B B=64 | 8B B=256 | 70B B=1 | 70B B=4 | 70B B=16 | 70B B=64 | 70B B=256 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 2K | H3.6/3.6 | H3.6/3.8 | H3.6/4.4 | H3.6/6.4 | H3.6/5.8 | H3.6/3.6 | H3.6/3.6 | H3.6/3.8 | H3.6/4.5 | K* |
+| 4K | H3.6/3.7 | H3.6/4.0 | H3.6/5.3 | H3.6/9.7 | K5.8/10.4 | H3.6/3.6 | H3.6/3.7 | H3.6/4.1 | K* | - |
+| 8K | H3.6/3.8 | H3.6/4.5 | H3.6/7.0 | K4.4/15.7 | K* | H3.6/3.6 | H3.6/3.8 | H3.6/4.6 | K* | - |
+| 16K | H3.6/4.0 | H3.6/5.4 | H3.6/10.5 | K7.4/26.4 | K* | H3.6/3.7 | H3.6/4.1 | K* | - | - |
+| 32K | H3.6/4.5 | H3.6/7.2 | K4.7/16.8 | K* | - | H3.6/3.8 | H3.6/4.6 | K* | - | - |
+| 64K | H3.6/5.4 | H3.6/10.7 | K7.8/28.1 | K* | - | H3.6/4.1 | K* | - | - | - |
+| 128K | H3.6/7.2 | K4.8/17.1 | K* | - | - | H3.6/4.6 | K* | - | - | - |
+| 256K | H3.6/10.7 | K8.0/28.5 | K* | - | - | K* | - | - | - | - |
+
+**Up to HBM4, published accuracy range**
+
+| Context | 8B B=1 | 8B B=4 | 8B B=16 | 8B B=64 | 8B B=256 | 70B B=1 | 70B B=4 | 70B B=16 | 70B B=64 | 70B B=256 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 2K | H3.6/3.6 | H3.6/3.7 | H3.6/4.3 | H3.6/5.9 | H3.6/5.6 | H3.6/3.6 | H3.6/3.6 | H3.6/3.8 | H3.6/4.4 | K* |
+| 4K | H3.6/3.7 | H3.6/3.9 | H3.6/4.9 | H3.6/7.7 | H3.6/9.5 | H3.6/3.6 | H3.6/3.7 | H3.6/4.0 | K* | - |
+| 8K | H3.6/3.8 | H3.6/4.4 | H3.6/6.6 | H3.6/12.5 | K* | H3.6/3.6 | H3.6/3.8 | H3.6/4.5 | K* | - |
+| 16K | H3.6/4.0 | H3.6/5.3 | H3.6/9.8 | K6.0/21.5 | K* | H3.6/3.7 | H3.6/4.1 | K* | - | - |
+| 32K | H3.6/4.5 | H3.6/7.1 | K4.4/15.8 | K* | - | H3.6/3.8 | H3.6/4.6 | K* | - | - |
+| 64K | H3.6 | H3.6 | H3.6 | n | - | H3.6 | n | - | - | - |
+| 128K | H3.6 | H3.6 | n | - | - | H3.6 | n | - | - | - |
+| 256K | H3.6 | H3.6 | n | - | - | n | - | - | - | - |
+
+**Up to HBM3E on two chips, no accuracy restriction**
+
+| Context | 8B B=1 | 8B B=4 | 8B B=16 | 8B B=64 | 8B B=256 | 70B B=1 | 70B B=4 | 70B B=16 | 70B B=64 | 70B B=256 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 2K | H1.8/1.8 | H1.8/1.9 | H1.8/2.2 | K1.8/3.2 | K3.3/5.8 | H1.8/1.8 | H1.8/1.8 | H1.8/1.9 | H1.8/2.2 | K1.9/2.5 |
+| 4K | H1.8/1.8 | H1.8/2.0 | H1.8/2.6 | K2.7/4.8 | K5.8/10.4 | H1.8/1.8 | H1.8/1.9 | H1.8/2.0 | H1.8/2.8 | K* |
+| 8K | H1.8/1.9 | H1.8/2.2 | K2.0/3.5 | K4.4/7.8 | K10.0/17.9 | H1.8/1.8 | H1.8/1.9 | H1.8/2.3 | K2.1/3.8 | K* |
+| 16K | H1.8/2.0 | H1.8/2.7 | K2.9/5.2 | K7.4/13.2 | K* | H1.8/1.9 | H1.8/2.1 | H1.8/2.8 | K* | - |
+| 32K | H1.8/2.2 | K2.0/3.6 | K4.7/8.4 | K12.2/21.8 | K* | H1.8/1.9 | H1.8/2.3 | K2.2/3.9 | K* | - |
+| 64K | H1.8/2.7 | K3.0/5.3 | K7.8/14.0 | K* | - | H1.8/2.1 | H1.8/2.8 | K* | - | - |
+| 128K | K2.0/3.6 | K4.8/8.6 | K12.8/22.9 | K* | - | H1.8/2.3 | K2.2/3.9 | K* | - | - |
+| 256K | K3.0/5.4 | K8.0/14.3 | K* | - | - | H1.8/2.9 | K* | - | - | - |
+
+**Up to HBM3E on two chips, published accuracy range**
+
+| Context | 8B B=1 | 8B B=4 | 8B B=16 | 8B B=64 | 8B B=256 | 70B B=1 | 70B B=4 | 70B B=16 | 70B B=64 | 70B B=256 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 2K | H1.8/1.8 | H1.8/1.9 | H1.8/2.1 | H1.8/3.0 | K2.6/4.7 | H1.8/1.8 | H1.8/1.8 | H1.8/1.9 | H1.8/2.2 | H1.8/2.5 |
+| 4K | H1.8/1.8 | H1.8/2.0 | H1.8/2.5 | K2.2/3.9 | K3.4/6.1 | H1.8/1.8 | H1.8/1.8 | H1.8/2.0 | H1.8/2.5 | K* |
+| 8K | H1.8/1.9 | H1.8/2.2 | K1.8/3.3 | K3.5/6.3 | K6.0/10.7 | H1.8/1.8 | H1.8/1.9 | H1.8/2.3 | K1.9/3.5 | K* |
+| 16K | H1.8/2.0 | H1.8/2.6 | K2.7/4.9 | K6.0/10.8 | K* | H1.8/1.9 | H1.8/2.0 | H1.8/2.8 | K* | - |
+| 32K | H1.8/2.2 | K2.0/3.5 | K4.4/7.9 | K10.2/18.2 | K* | H1.8/1.9 | H1.8/2.3 | K2.1/3.8 | K* | - |
+| 64K | H1.8 | H1.8 | H1.8 | n | - | H1.8 | H1.8 | n | - | - |
+| 128K | H1.8 | H1.8 | H1.8 | n | - | H1.8 | H1.8 | n | - | - |
+| 256K | H1.8 | H1.8 | n | - | - | H1.8 | n | - | - | - |
+
+**Counts** (throughput ranking; S1 to S3). Of 80 workloads, 22 do not fit on one chip (13 on two). Compression is forced by capacity in 14 of the others (12 on two chips), and in 8 within the published range (6 on two chips), so the contest between higher HBM bandwidth and KV compression takes place in 44 workloads (55 on two chips).
+
+| Constraint set | Wins without restriction, all (HBM / KV) | Contested (HBM / KV) | Wins in published range, all (HBM / KV) | Contested (HBM / KV) | Combined faster than winner (all / range) | Median combined speedup |
+|---|---|---|---|---|---|---|
+| HBM3 only | 18 / 40 | 18 / 26 | 27 / 25 | 27 / 17 | 44 / 44 | 1.53× |
+| Up to HBM3E | 28 / 30 | 28 / 16 | 35 / 17 | 35 / 9 | 44 / 35 | 2.28× |
+| Up to HBM4 | 37 / 21 | 37 / 7 | 42 / 10 | 42 / 2 | 44 / 35 | 4.56× |
+| Up to HBM3E, 2 chips | 32 / 35 | 32 / 23 | 42 / 19 | 42 / 13 | 55 / 42 | 2.70× |
+
+**Findings.**
+
+1. **The generation set decides the winner through the bandwidth it reaches (S1, S2, S4).** Higher HBM bandwidth gains the bandwidth ratio of the top of the set: 1.20× at 4.02 TB/s, 1.79× at 6 TB/s and 3.57× to 3.58× at 12 TB/s. Where KV compression wins a contested workload its median speedup is 2.01×, 3.14× and 5.80×. Moving from HBM3 only to up to HBM3E changes 10 workloads from KV compression to higher HBM bandwidth, and from up to HBM3E to up to HBM4 a further 9 (8 and 7 within the published range). The binding limit of the first two sets is the generation set in 37 workloads, HBM bandwidth in 7 and capacity in 14; for up to HBM4 it is HBM bandwidth in 44 and capacity in 14. The map of up to HBM3E equals Section 4.1 in the winning class, the speedup and whether the baseline fits in all 80 workloads, as does the original grid with the default constraints.
+2. **The best combined design is faster than the class winner (S3).** In all 44 contested workloads of each one-chip set the combined design is faster, with a median factor of 1.20, 1.27 and 1.27 (maxima 1.20, 1.79 and 3.58). For up to HBM4 it is KV compression together with higher HBM bandwidth in all 44, with a median speedup of 4.56× (3.60× to 28.5×) against 3.58× for the winner. The map states which single class to prefer, and the combined design what combining classes reaches, at the power of finding 5.
+3. **The published accuracy range (S7)** leaves 6 workloads without a design (`n` in the maps) and is the binding limit of 15 more (16 on two chips). Among the workloads with a design in both maps (52), the winning class differs in 9, 7, 5 and 10 (HBM3 only, up to HBM3E, up to HBM4, two chips) and the throughput of the restricted winner relative to the unrestricted one has a median of 0.98, 1.00, 1.00 and 1.00 up to 32K (minimum 0.58 to 0.60) and 0.40, 0.60, 1.00 and 0.83 above 32K (minimum 0.14 to 0.45).
+4. **One chip or two (S8).** The winning class differs in 4 of the 58 workloads that have a design on both: Llama-3-70B at 4K with batch 64, at 16K with batch 16, at 64K with batch 4 and at 256K with batch 1. There KV compression wins on one chip and higher HBM bandwidth on two, with 2.25× to 2.32× the throughput and 9.1%, 19.2%, 24.5% and 26.2% more energy per token. These ratios assume ideal scaling, no cost or area for the second chip and BF16 needing no accuracy evidence, whereas the one-chip design may lie outside the published range; they are upper bounds on the benefit of the second chip. Of the 22 workloads that do not fit on one chip, 9 have a KV-compression design on two. Within the published range the class differs in 3 of 52 (throughput 2.08×, 2.52× and 2.31×, energy +5.1%, +2.2% and +15.6%), and 4 workloads without a design on one chip are won by higher HBM bandwidth on two.
+5. **Power (S5).** The power figures are statements of the model: the compute energy per FLOP (0.71 pJ, the H100 TDP over its peak rate) is an upper bound that may include HBM power, and the static power of the compute die is not modelled. None of the 458 winners of the throughput maps exceeds 700 W per chip (maximum 669 W). With `--power-cap 700` the up-to-HBM4 set has the same winning design and binding limit in all 58 workloads. The best combined designs reach 901 W, and 11 of the 58 combined designs of up to HBM4 exceed 700 W (8 of 52 within the range; 1 and 1 for HBM3 only, 5 and 2 for up to HBM3E), so the cap of 700 W changes the combined design in those 11. Caps of 500, 300 and 200 W make the power cap the binding limit of 5, 14 and 47 workloads. With a cap, designs with less HBM bandwidth than the baseline compete, and 1, 1 and 6 workloads are won by one (at 200 W, two of them at 0.90× the baseline throughput).
+6. **Other rankings (S6).** Energy per token changes the winning class of the throughput ranking in 13, 5, 8 and 9 workloads (13, 3, 6 and 6 within the range) and the energy-delay product in 5, 0, 4 and 3 (3, 1, 3 and 2), for HBM3 only, up to HBM3E, up to HBM4 and two chips, always from higher HBM bandwidth to KV compression. For up to HBM4 by energy per token the winners use six HBM4 stacks (29 workloads, whose shorter step lowers the static energy) or the baseline's five HBM3 stacks (29, KV compression).
+7. **Area budget and SRAM bandwidth (S9).** The maps of up to HBM4 are identical in winning class and design at area budgets of 50, 200 and 400 mm² and at SRAM bandwidths of 3.8, 8 and 16 TB/s.
+
+**Limitations.** Each speedup is against the baseline on the same chip count: n chips with five HBM3 stacks, whichever generations are allowed. HBM capacity is fixed at 192 GB per chip whatever the stack count (the capacity per stack that fewer stacks would need is not checked), and added area is relative to the baseline's five stacks. The SRAM bandwidth of the maps (5.5 TB/s) is below the HBM bandwidth at 6 TB/s and above; the winning classes are the same at 3.8, 8 and 16 TB/s. The energy per FLOP does not change with peak compute, and the power cap applies to average power. The binding limit lifts one limit at a time, so two limits that bind only together are reported as "constraints together". The 32 MiB SRAM, the only size below the baseline's 37.5 MiB, never competes: at 12 TB/s of HBM it is marginally faster than the baseline SRAM (less SRAM leaves more KV traffic to the faster HBM), so admitting it would turn winners under a non-binding power cap into "below base" cells and would make the best design fall slightly when the baseline's HBM becomes allowed. The class winner is the best single-class design and can fall when a constraint is relaxed: with at most 4 stacks no single class has a design in Llama-3-8B at 32K with batch 64 and a combination wins at 21,382 tokens/s, whereas with 5 stacks KV compression wins at 8,956 tokens/s while the combined design rises from 21,382 to 26,726 tokens/s (`tests/test_maps.py`). Relaxing the generations or the stack limit never worsens the best combined design in any workload, for any ranking, with or without a power cap (`tests/test_maps.py`).
+
 ---
 
 ## 5. Caveats
@@ -299,7 +693,8 @@ Smallest $\alpha$ with missed mass at most 5%:
 4. Accuracy is not modeled. KIVI and Quest are each reported accurate on their own; the combination in finding 3 is not validated by either paper.
 5. HBM upgrades cost little area but significant money, which the model does not include.
 6. Several cost values are marked ASSUMPTION in the spec. The sensitivity analysis (Section 4.4) varies one parameter at a time; it does not test combinations of low and high values.
-7. The nominal compute energy (0.71 pJ/FLOP) is an upper bound that probably includes HBM power, so compute-dominated energy results are uncertain (Section 4.3, finding 3).
+7. The nominal compute energy (0.71 pJ/FLOP) is an upper bound that probably includes HBM power, so compute-dominated energy results are uncertain (Section 4.3, finding 3). The power figures of Section 4.8 inherit this, and the static power of the compute die is not modelled.
+8. HBM capacity is fixed at 192 GB per chip whatever the number of stacks, and SRAM bandwidth is fixed at 5.5 TB/s in the regime maps (Section 4.8, limitations).
 
 ## 6. Open questions
 
@@ -321,3 +716,7 @@ Smallest $\alpha$ with missed mass at most 5%:
 - 2026-11-11: First version. Model validation, cost examples, and the first full sweep (PRs #1–#6).
 - 2026-11-14: Added energy per token by term (Section 4.3), selection by energy, and the sensitivity analysis (Section 4.4). Corrected finding 3 in Section 4.2, which held only at SRAM bandwidths of 3.8 and 5.5 TB/s.
 - 2026-11-16: Added the analytical attention model and an optional SRAM mode in `evaluate` (Section 4.5), reported as thresholds on the attention concentration (minimum alpha for a missed mass of 1% and 5%, and for an SRAM gain of 2% and 5%) Sweep output is unchanged when no attention shape is given. 181 tests.
+- 2026-11-17: Extended the sweep (Section 4.6): HBM bandwidth to 12 TB/s (HBM capacity fixed at 192 GB per chip), peak compute as an input, and designs on 1, 2, 4 or 8 chips with ideal scaling. Selection considers single-chip designs only, and the original grid (`--grid original`) reproduces the earlier results. 231 tests.
+- 2026-11-17: Added Section 4.7: governing ratios, boundaries ($C_1$, $C_2$, $C_3$, compute boundary), ceilings, energy floor, bottleneck sequence and improvement per mm² and per W in closed form (`kvroofline/analysis/`), compared with the model and with every design of the extended sweep (`python -m kvroofline.dse.verify_analysis`, which separates transcription checks from independent checks of the model). Questions 1 to 8 of the plan answered; the switch point rho* between KV compression and higher HBM bandwidth is stated as a function of the byte reduction. 316 tests.
+- 2026-11-17: The extended grid gained 4.02 TB/s (six HBM3 stacks; 322,560 designs). Chip count changed from the smallest count that fits to a fixed system size (1, 2, 4 or 8 chips; every design of a sweep is evaluated on exactly that count, and sweeps of different counts are never combined); the `fits_one_chip` column was removed (Section 4.6). Added Section 4.8: regime maps under constraints (area budget, HBM stacks and generations, chip count, power cap per chip, peak compute, optional speed target), with the ranking by throughput, energy per token and energy-delay product, each with and without the published-range restriction, and the binding limit of every winner (`python -m kvroofline.dse.maps`). 385 tests.
+- 2026-11-17: Review changes to Sections 4.6 to 4.8. The extended grid now holds every HBM configuration (HBM3, HBM3E and HBM4 with 1 to 6 stacks; 645,120 designs) instead of nine target bandwidths, and the original grid still reproduces main; the area budget gives no credit for fewer HBM stacks or less SRAM than the baseline (`area_charged_mm2`); ties of the energy-per-token ranking are broken by throughput again. Regime maps let designs with less HBM bandwidth than the baseline compete only under a power cap or where the baseline's HBM is not allowed (the 32 MiB SRAM never competes), show the best combined design next to the class winner, show the ranked ratio and an energy term for the energy and energy-delay rankings, name the limiter of the fastest design where a speed target is not reachable, and print their counts with `python -m kvroofline.dse.maps --summary`. Constraint sets are named by what they allow. Section 4.8 was shortened to the definitions, the compact maps, the counts, the findings and the limitations. 451 tests.

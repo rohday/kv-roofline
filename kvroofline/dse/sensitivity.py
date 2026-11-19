@@ -15,6 +15,7 @@ import argparse
 import csv
 import time
 from dataclasses import replace
+from itertools import product
 from pathlib import Path
 
 from kvroofline.cost.params import NOMINAL, SENSITIVITY_RANGES, CostParams
@@ -28,20 +29,23 @@ DESIGN_KEYS = ("kv_format", "sparsity_budget", "sram_mib", "hbm_bw_tbs")
 def selections(
     params: CostParams, grid: SweepGrid = DEFAULT_GRID, budgets: tuple[float, ...] = AREA_BUDGETS_MM2
 ) -> dict[tuple, dict]:
-    """Winning class, chosen design and dominant energy term for every selection under `params`."""
+    """Winning class, chosen design and dominant energy term for every selection under `params`.
+
+    A selection is made per workload, SRAM bandwidth, peak compute, objective and area budget.
+    """
     out = {}
     for model in grid.models:
         for context in grid.contexts:
             for batch in grid.batches:
                 rows = sweep_workload(model, context, batch, grid, params)
-                for sram_bw in grid.sram_bandwidths:
-                    scenario = [r for r in rows if r["sram_bw_tbs"] == sram_bw / 1e12]
+                for sram_bw, peak in product(grid.sram_bandwidths, grid.peak_flops):
+                    scenario = [r for r in rows if r["sram_bw_tbs"] == sram_bw / 1e12 and r["peak_tflops"] == peak / 1e12]
                     for objective in OBJECTIVES:
                         for budget in budgets:
                             winner, best = winning_class(scenario, budget, objective)
                             if best["any"] is None:
                                 continue
-                            key = (model.name, context, batch, sram_bw, objective, budget)
+                            key = (model.name, context, batch, sram_bw, objective, budget, peak)
                             out[key] = {
                                 "winner": winner,
                                 "design": tuple(best["any"][k] for k in DESIGN_KEYS),
