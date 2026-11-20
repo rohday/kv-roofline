@@ -15,13 +15,42 @@ The step is built per layer group (`ModelConfig.layer_groups`):
 Weights: a dense model reads every weight once per step; an MoE model reads its
 shared parameters and the distinct routed experts selected by the batch, while
 HBM must still store every expert.
+
+Per-class record (Phase 2 plan, Section 4, item 9; MAIN.md, Section 5): every step
+also reports, for each data class, the bytes read, the bytes written and the
+footprint, for the KV requirements of Phase 3. Access granularity and data lifetime
+are left empty for Phase 3. The record is a report: step time and energy use the
+totals above, and the bytes written for the new token (at most 1/C of the KV bytes
+read) are not added to them.
 """
 
 from dataclasses import dataclass
 
 from kvroofline.workload.kv_formats import BF16, FULL_PRECISION_BYTES, KVFormat
-from kvroofline.workload.model_params import ATTENTION, ModelConfig
+from kvroofline.workload.model_params import ATTENTION, LATENT, ModelConfig
 from kvroofline.workload.sparsity import QuestSparsity
+
+# Data classes of the per-class record, in reporting order
+WEIGHTS = "weights"  # dense and shared parameters, read for every token
+EXPERTS_ACTIVE = "experts_active"  # routed experts read by the batch this step
+EXPERTS_INACTIVE = "experts_inactive"  # routed experts stored but not read this step
+KV_GLOBAL = "kv_global"  # KV cache of global attention layers
+KV_WINDOW = "kv_window"  # KV cache of windowed attention layers
+KV_LATENT = "kv_latent"  # MLA latent and RoPE key
+RECURRENT_STATE = "recurrent_state"  # state of linear-attention and state-space layers
+DATA_CLASSES = (WEIGHTS, EXPERTS_ACTIVE, EXPERTS_INACTIVE, KV_GLOBAL, KV_WINDOW, KV_LATENT, RECURRENT_STATE)
+
+
+@dataclass(frozen=True)
+class DataClassRecord:
+    """One data class of a decode step, all requests of the batch together."""
+
+    name: str
+    bytes_read: float
+    bytes_written: float
+    footprint_bytes: float
+    granularity_bytes: float | None = None  # access granularity: filled in Phase 3
+    lifetime_steps: float | None = None  # data lifetime: filled in Phase 3
 
 
 @dataclass(frozen=True)
@@ -44,6 +73,11 @@ class DecodeStep:
     state_traffic_bytes: float = 0.0  # recurrent state read and written this step, all requests
     flops_state: float = 0.0  # recurrent-layer FLOPs this step
     uniform: bool = True  # built from a uniform model (one attention group, dense feed-forward)
+    data_classes: tuple[DataClassRecord, ...] = ()  # per-class record, the classes present in the model
+
+    def data_class(self, name: str) -> DataClassRecord | None:
+        """The record of class `name`, or None if the model has no data of that class."""
+        return next((r for r in self.data_classes if r.name == name), None)
 
     @property
     def flops(self) -> float:
@@ -80,12 +114,21 @@ def decode_step(
     footprint = traffic = quantized_elems_read = flops_attn = 0.0
     state_footprint = state_traffic = flops_state = 0.0
     read_fractions = []
+    classes: dict[str, list[float]] = {}  # name -> [bytes read, bytes written, footprint]
+
+    def record(name: str, read: float, written: float, stored: float) -> None:
+        totals = classes.setdefault(name, [0.0, 0.0, 0.0])
+        totals[0] += read
+        totals[1] += written
+        totals[2] += stored
+
     for g in model.layer_groups:
         if not g.caches_tokens:
             state = batch * g.n_layers * g.state_elems * g.state_bytes_per_elem
             state_footprint += state
             state_traffic += 2 * state  # read and written once per step
             flops_state += batch * g.n_layers * g.state_flops_per_token
+            record(RECURRENT_STATE, state, state, state)
             continue
         c = g.cached_tokens(context)
         rho = 1.0 if sparsity is None or not g.is_global else sparsity.read_fraction(g.n_layers, c)
@@ -93,6 +136,8 @@ def decode_step(
         group_footprint = batch * kv_format.footprint_bytes(g.kv_elems_per_token, c)
         footprint += group_footprint
         traffic += rho * group_footprint
+        kv_class = KV_LATENT if g.kind == LATENT else KV_GLOBAL if g.window is None else KV_WINDOW
+        record(kv_class, rho * group_footprint, batch * g.kv_elems_per_token * kv_format.bytes_written_per_elem(c), group_footprint)
         quantized_elems_read += rho * batch * g.kv_elems_per_token * kv_format.quantized_tokens(c)
         # Sparse attention scores only the tokens it reads, so this term scales with rho.
         if g.kind == ATTENTION:
@@ -105,6 +150,15 @@ def decode_step(
         kv_read_fraction = traffic / footprint if footprint else 1.0
     weight_read = model.weight_bytes_read(batch, bytes_per_weight)
     weight_stored = model.weight_bytes(bytes_per_weight)
+    if model.moe is None:
+        record(WEIGHTS, weight_read, 0.0, weight_stored)
+    else:
+        shared = model.shared_params * bytes_per_weight
+        active = model.moe.active_experts(batch)
+        record(WEIGHTS, shared, 0.0, shared)
+        record(EXPERTS_ACTIVE, model.moe.expert_params * active * bytes_per_weight, 0.0, model.moe.expert_params * active * bytes_per_weight)
+        record(EXPERTS_INACTIVE, 0.0, 0.0, model.moe.expert_params * (model.moe.n_experts - active) * bytes_per_weight)
+    data_classes = tuple(DataClassRecord(n, *classes[n]) for n in DATA_CLASSES if n in classes)
     return DecodeStep(
         model=model.name,
         kv_format=kv_format.name,
@@ -124,6 +178,7 @@ def decode_step(
         state_traffic_bytes=state_traffic,
         flops_state=flops_state,
         uniform=model.is_uniform,
+        data_classes=data_classes,
     )
 
 

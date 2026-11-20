@@ -1,6 +1,8 @@
 """Workload side of the decode model: model configurations, KV formats, sparse reads, attention, per-step FLOPs and traffic."""
 
 from kvroofline.workload.analytical_decode import (
+    DATA_CLASSES,
+    DataClassRecord,
     DecodeStep,
     decode_step,
     flat_roofline_time,
@@ -25,6 +27,7 @@ from kvroofline.workload.sparsity import QuestSparsity
 __all__ = [
     "ATTENTION",
     "BF16",
+    "DATA_CLASSES",
     "INT2_KIVI",
     "INT4",
     "INT8",
@@ -36,6 +39,7 @@ __all__ = [
     "RECURRENT",
     "AttentionMix",
     "AttentionShape",
+    "DataClassRecord",
     "DecodeStep",
     "KVFormat",
     "LayerGroup",
