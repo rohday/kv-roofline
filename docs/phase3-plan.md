@@ -1,0 +1,192 @@
+# Phase 3: KV Requirements and Technology Fit
+
+Project context and status: [`MAIN.md`](../MAIN.md). Previous phase: [`phase2-plan.md`](phase2-plan.md), results in Section 4.9 of [`results.md`](../results.md).
+
+Status: **Agreed** (2026-11-20). All scope decisions are listed in Section 10; questions that arise during implementation are added to Section 11.
+
+## 1. Purpose
+
+Phases 0 to 2 compared three interventions (larger on-chip SRAM, higher HBM bandwidth, KV compression) for 20 models, with the memory described by two tiers of fixed technology: SRAM on chip and HBM. Larger SRAM won no workload of any model: its ceiling is set by how much of the traffic a small, fast tier can serve (x = S_SRAM / W_r and the bandwidth ratio q), and planar SRAM is too large per byte to raise x.
+
+Phase 3 turns the question around. From the per-class record of Phase 2 it derives what each class of decode data requires from a memory, and then asks which memory technology, in which tier, meets those requirements (`MAIN.md`, Section 2.5). The extension stays anchored to the problem statement:
+
+- SRAM variants and denser on-chip alternatives (3D-stacked SRAM, gain-cell eDRAM, MRAM) generalize "bigger on-chip SRAM";
+- HBM generations generalize "HBM bandwidth increase" (already in the model);
+- a capacity tier below HBM, for data that is stored but rarely read, is the one new position.
+
+The approach stays analytical: requirements are closed forms of the per-class record; technologies are described by sourced parameter ranges on the seven memory measures; the decode model gains a third tier and a placement of data classes on tiers, and every new expression is checked against the model, as in Phases 1 and 2. Measured KV error tolerance and attention statistics remain Phase 4.
+
+Phase 3 should answer the following questions with formulas and confirming numbers:
+
+1. **Requirements.** For each data class (dense weights, active experts, inactive experts, global KV, windowed KV, MLA latent, recurrent state), what bandwidth, capacity, write rate, access granularity, data lifetime and error tolerance does decode need, as a function of model, context, batch and a speed target?
+2. **Writes and endurance.** Which classes are write-heavy, and how many writes per cell over the device lifetime do they imply? Which technologies survive them?
+3. **Retention.** How long must each class be held, and where does a technology's retention (eDRAM refresh, relaxed-retention MRAM, flash) fall short or cost refresh energy?
+4. **On-chip tier.** How much hot KV can each on-chip technology hold per mm², at which bandwidth and energy? Is there a technology and size for which on-chip KV wins a workload, and what attention concentration does it need?
+5. **Capacity tier.** Can cold KV (pages a sparse read does not select, tokens outside a window) and inactive experts live below HBM without slowing decode? What bandwidth must the capacity tier provide, and how far does it move the capacity wall C₂?
+6. **Granularity and latency.** Do page-granularity reads reach peak bandwidth in each technology, and at which page size and concurrency?
+7. **Energy.** How does energy per token change with the placement of each class, including write, refresh and leakage energy?
+8. **Errors.** What ECC overhead does each technology need, and how does the requirement depend on the KV error tolerance (measured in Phase 4)?
+9. **Regimes.** In each regime (weight-traffic-bound, KV-traffic-bound, capacity-bound), which technology fits which tier, and does the answer change the winners of Phases 1 and 2?
+10. **Evidence frontier.** Which conclusions rest on values without measured support (emerging technologies, sparse-read accuracy, attention concentration)?
+
+## 2. Data classes and requirements
+
+### 2.1 Classes
+
+The classes are those of the Phase 2 per-class record (`kvroofline/workload/analytical_decode.py`): dense and shared weights, active experts, inactive experts, KV of global attention layers, KV of windowed layers, the MLA latent and recurrent state. Phase 2 fills bytes read, bytes written and footprint per step; Phase 3 fills access granularity and data lifetime, and adds hot and cold parts of the KV classes when a placement splits them (Section 4).
+
+### 2.2 Requirements
+
+For a speed target T (tokens per second per request) and τ accepted tokens per step (1 without speculative decoding), the step rate is T/τ. Per class c:
+
+| Requirement | Expression | Note |
+|---|---|---|
+| Read bandwidth | R_c · T / τ | R_c: bytes read per step (all requests) |
+| Capacity | F_c | Footprint |
+| Write bandwidth | W_c · T / τ | W_c: bytes written per step: one token per request per attention layer, the whole state of a recurrent layer |
+| Access granularity | g_c | Contiguous bytes per access: a KV row of one token, layer and KV head (2 D_h s), a page of P tokens under paged KV or Quest, a latent row ((d_c + d_r) s), a whole recurrent state, a whole weight matrix |
+| Data lifetime | λ_c | Weights: the deployment; KV and latent of a request: from its write to the end of the request; windowed KV: C_w steps; recurrent state: one step (overwritten) |
+| Writes per cell over the device lifetime | N_w = W_c (T/τ) Y / F_c with uniform wear levelling | Y: device lifetime. For KV this is about Y divided by the request duration; for recurrent state Y times the step rate |
+| Error tolerance | Bit-error rate the class tolerates after ECC | Not derivable analytically; a range until Phase 4 measures it |
+
+The write-per-cell expression is the main new result expected: KV is written once and read many times, so its endurance need is set by how often requests turn over, whereas recurrent state is rewritten every step (about 10¹⁰ writes per cell over five years at 50 steps per second), which excludes every non-volatile technology with limited endurance for that class.
+
+### 2.3 Workload inputs
+
+- **Output lengths:** 256, 1K, 4K and 16K tokens as the grid, with the prompt given by the context C. The Azure LLM inference traces are used as a check of the distribution of request durations.
+- **Device lifetime:** 5 years; 3 and 7 years as sensitivity.
+- **Speed target:** 10, 20, 50 and 100 tokens per second per request, consistent with the optional speed target of the Phase 1 maps.
+
+## 3. Technologies
+
+### 3.1 Selection
+
+| Tier | Technologies | Role |
+|---|---|---|
+| On-chip (tier 0) | Planar SRAM (high-density cells; the existing values), 3D-stacked SRAM (hybrid-bonded cache die, V-Cache-like), gain-cell eDRAM (silicon and oxide-semiconductor), STT-MRAM and SOT-MRAM | Full designs: hot KV, and the SRAM sensitivity of earlier phases |
+| Main (tier 1) | HBM3, HBM3E, HBM4 (existing) | Full designs, as in Phases 1 and 2 |
+| Capacity (tier 2) | LPDDR5X (on package, Grace-like), CXL-attached DDR5, high-bandwidth flash (HBF), NAND SSD | Full designs: cold KV and inactive experts |
+| Reference only | ReRAM, PCM | Checked against the requirements (endurance, retention, write energy), not evaluated as tier designs |
+
+### 3.2 Parameters
+
+Every technology is described on the seven measures of `MAIN.md` (latency, bandwidth, density, energy per bit, retention, endurance, error rate), with the quantities the model needs for each:
+
+| Measure | Quantity in the model |
+|---|---|
+| Latency | Read latency (ns) at the access granularity, for Little's law |
+| Bandwidth | Peak bandwidth per mm² (on-chip), per stack or package (main and capacity tiers), and the concurrency (channels, banks, queue depth) |
+| Density | Bits per mm² (on-chip, with array efficiency) or GB per stack or package |
+| Energy per bit | Read and write energy (pJ/bit), static power per GB (leakage, refresh) |
+| Retention | Retention time; refresh interval and energy where retention is shorter than the data lifetime |
+| Endurance | Write cycles per cell |
+| Error rate | Raw bit-error rate and the ECC scheme with its storage and energy overhead |
+
+Each value carries its source, the process node or product generation it refers to, and a low and a high value for the sensitivity analysis, as the cost parameters of Phase 0 do. The values and their sources are collected in a reference document, `docs/phase3-technologies.md`, generated from the parameter file as `phase2-model-configs.md` was. Values are checked against their sources before use, as the accuracy evidence of Phase 2 was.
+
+## 4. Model extension
+
+1. **Granularity and lifetime.** `DataClassRecord.granularity_bytes` and `lifetime_steps` are filled for every class, with the page size of paged KV and Quest as an input.
+2. **Requirements.** A function returns the requirements of Section 2.2 for a decode step, a speed target, an output length and a device lifetime.
+3. **Three-tier roofline.** Tiers 0 (on-chip), 1 (main) and 2 (capacity), each with a technology and a size. The step time keeps the convention of the two-tier model (memory tiers serialized, compute overlapped): t = max(t_compute, t₀ + t₁ + t₂), with t_i the bytes served by tier i over its effective bandwidth. The capacity check applies per tier. With tier 2 absent and tier 0 planar SRAM, the model is the two-tier model of Phases 0 to 2.
+4. **Placement.** A placement assigns each class, or a share of it, to a tier. Placements follow the decisions of `MAIN.md` (Section 7): dense weights stay in main memory; hot KV may go on chip; cold KV and inactive experts may go to the capacity tier. Four placements are evaluated:
+   - **baseline:** the uniform SRAM share of Phases 0 to 2;
+   - **hot KV on chip:** the recent window and the attention sinks are served from tier 0; as a sensitivity case, the share of attention they receive follows the attention model of Phase 0 with thresholds on α (Section 10);
+   - **cold KV offload:** with sparse reads, the pages not selected stay in tier 2 and the selected pages are read from it each step (or from tier 1 when the selection is cached there);
+   - **expert offload:** inactive experts stay in tier 2 and the experts a step uses are read from it unless resident in tier 1, with the uniform and Zipf-skewed routing of Phase 2 (the most popular experts resident in tier 1).
+5. **Effective bandwidth.** BW_eff = min(BW_peak, N_out · g / L), with N_out the requests in flight, g the access granularity and L the latency (Little's law). Checked against Ramulator2 for the DRAM-based technologies (Section 8).
+6. **Energy.** Per tier: read and write energy per bit times the bytes, plus static power (leakage, refresh) times the step time; refresh is charged where retention is shorter than the data lifetime.
+7. **Errors.** ECC adds storage and read bytes per technology; the tolerated bit-error rate of each class is an input range (10⁻¹⁵ to 10⁻⁶ per bit), with KV without ECC as a sensitivity case.
+8. **Regression.** For the existing placements and technologies every output of Phases 0 to 2 is unchanged (byte-identical, `scripts/regression/`).
+
+## 5. Derivations
+
+### 5.1 Requirements in closed form
+
+Per class and per regime, from the ratios of Phase 2: the read bandwidth of a step at speed target T is (W_r + K + 2S) T / τ, split by class; the write bandwidth is dominated by the recurrent state where there is one (2S per step, read and written) and otherwise by the KV of the new tokens (B b s per step); the writes per cell over Y years are Y T / (τ L_req) for KV (L_req the request length in steps) and Y T / τ for recurrent state.
+
+### 5.2 On-chip tier with denser technologies
+
+The SRAM ceiling of Phase 2, G_max = (1 + ρ_rec + x − x₀(1 − 1/q))/(1 + ρ_rec + x/q) with x = S_on / W_r, applies to any on-chip technology with its own q and density: at a fixed area A, x = d A / W_r with d the density. To be derived: the area at which each technology reaches a gain of 1.2 and 2, and, with hot-KV placement, the gain as a function of the attention concentration (the Phase 0 attention model) instead of the uniform share.
+
+### 5.3 Capacity tier
+
+Offloading cold KV is free while the capacity tier serves its bytes faster than the main tier serves the rest: the condition on the capacity-tier bandwidth is BW₂ ≥ BW₁ · K₂ / (W_r + K₁ + 2S), with K₂ the bytes read from tier 2 per step. With sparse reads K₂ is the selected share of the cold pages. The capacity wall moves from C₂ (main memory only) to the context at which the main tier holds only the hot share. To be derived: the required BW₂ per regime and the new wall, and the same for expert offload, where the bytes read from tier 2 are the experts used by the batch and not resident in tier 1.
+
+### 5.4 Effective bandwidth
+
+From Little's law, peak bandwidth needs N_out ≥ BW_peak L / g requests in flight. To be derived per technology: the smallest page size that reaches 90% of peak at its concurrency.
+
+### 5.5 Endurance and retention conditions
+
+A technology fits a class if its endurance is at least N_w (Section 2.2) and its retention at least the data lifetime λ_c, or if refresh at the retention interval costs less than a stated share of the step energy. To be tabulated per class and technology.
+
+## 6. Sources
+
+- **Technology values:** published device and circuit papers (ISSCC, VLSI, IEDM), JEDEC standards and product datasheets, and surveys; each value with its node or generation and its range (Section 3.2).
+- **Request trace:** the Azure LLM inference traces (prompt and output token counts per request).
+- **Attention concentration:** the analytical attention model of Phase 0 (thresholds on α), for the sensitivity case of the hot-KV placement; measured in Phase 4.
+- **Simulator:** Ramulator2, for the effective-bandwidth check of the DRAM-based technologies.
+
+## 7. Sweep and maps
+
+1. **Requirement tables.** Per model, regime and speed target: the requirements of every class.
+2. **Fit matrix.** Data class × technology: pass or fail on each measure, with the margin.
+3. **Three-tier designs.** On-chip technology and size, main-tier HBM configuration, capacity-tier technology and size, and placement, swept for a reference subset of the Phase 2 models (Llama-3-8B, Llama-3-70B, one MoE model, DeepSeek-V3, one hybrid) to keep the sweep bounded.
+4. **Maps.** Regime maps under the constraint sets of Phase 1 with the new design classes (on-chip technology, capacity tier), all rankings, with and without the published accuracy range.
+5. **Sensitivity.** Low and high values of each technology parameter, output length, device lifetime and speed target.
+
+## 8. Verification
+
+1. **Regression.** Every output of Phases 0 to 2 is unchanged for the existing placements and technologies.
+2. **Limiting cases.**
+   - Tier 2 absent and tier 0 planar SRAM: the two-tier model.
+   - Infinite concurrency in Little's law: peak bandwidth.
+   - A placement with every class in tier 1: the single-tier roofline.
+   - An on-chip technology with the SRAM values: the SRAM results of Phases 1 and 2.
+3. **Requirements.** Read and write bandwidths summed over classes equal the step totals; footprints sum to the capacity used.
+4. **Transcription and independent checks.** As in Phases 1 and 2: the new closed forms (Section 5) recomputed for every design and compared with the model; the capacity-tier condition and the effective-bandwidth threshold checked by bisection on the model's own output.
+5. **Little's law against Ramulator2.** For the DRAM technologies Ramulator2 provides (HBM3, DDR5, LPDDR5), achieved bandwidth and latency for page reads of several sizes and concurrencies, against the formula; the error is reported.
+6. **Technology values.** Each value checked against its source.
+
+## 9. Deliverables
+
+1. **Code.** Granularity and lifetime in the per-class record; the requirement function; technology parameters with sources and ranges; the three-tier roofline with placements; effective bandwidth; energy with write, refresh and leakage; ECC overhead.
+2. **Technology reference.** `docs/phase3-technologies.md`, generated from the parameter file.
+3. **Derivation note.** The expressions of Section 5 with their assumptions; once checked, a section of `results.md`.
+4. **Tables.** Requirements per class, model and regime; the fit matrix; the area needed by each on-chip technology for a given gain; the capacity-tier bandwidth needed per regime.
+5. **Maps.** Regime maps with the new design classes; the cross-model summary.
+6. **Verification report.** Results of Section 8, including the Ramulator2 comparison.
+7. **Answers.** The questions of Section 1, each with the formula and the number that confirms it.
+
+## 10. Decisions
+
+| Decision | Choice |
+|---|---|
+| Tiers | On-chip, main (HBM) and an optional capacity tier (`MAIN.md`, Section 7) |
+| Placement | Dense weights stay in main memory; hot KV may go on chip; cold KV and inactive experts may go to the capacity tier (`MAIN.md`, Section 7) |
+| On-chip technologies | Planar SRAM, 3D-stacked SRAM, gain-cell eDRAM, STT-MRAM and SOT-MRAM, as full designs |
+| Capacity-tier technologies | LPDDR5X, CXL-attached DDR5, high-bandwidth flash and NAND SSD as full designs; ReRAM and PCM as reference, checked against the requirements only |
+| Latency | Effective bandwidth from Little's law, checked against Ramulator2 (`MAIN.md`, Section 7) |
+| Errors | ECC overhead modelled per technology; KV error tolerance an input range, measured in Phase 4 (`MAIN.md`, Section 7) |
+| Output lengths and lifetime | Output lengths of 256, 1K, 4K and 16K tokens and one published trace as a check; device lifetime 5 years, with 3 and 7 years as sensitivity |
+| Step-time convention | Memory tiers serialized and compute overlapped, as in the two-tier model |
+| Node scaling | Each technology value is kept at the node or generation it was published for, which is recorded; the low and high values cover the spread between nodes. Comparisons across nodes are flagged rather than scaled (`MAIN.md`, Section 8) |
+| Speed target | Requirements at 10, 20, 50 and 100 tokens per second per request |
+| Hot-KV placement | Main case: the recent window and the attention sinks on chip, which needs no attention statistics. Sensitivity: the attention model of Phase 0 with thresholds on α (Section 4.5 of `results.md`), giving the concentration on-chip KV would need |
+| MoE routing for expert offload | The uniform and Zipf-skewed (s = 0.5 and 1) routing of Phase 2 (`MAIN.md`, Section 8) |
+| Request trace | The Azure LLM inference traces (public, with the prompt and output token counts of each request), used as a check of the output-length grid |
+| Tolerated bit-error rate | 10⁻¹⁵ to 10⁻⁶ per bit until Phase 4 measures it; every technology with its standard ECC, and KV without ECC as a sensitivity case |
+
+## 11. Open questions
+
+None at present. Questions found during implementation are added here.
+
+## 12. Outside the scope of Phase 3
+
+- Measurements and calibration, including the KV error tolerance and attention statistics: Phase 4.
+- Keeping the pages a Quest read selects on chip: deferred to Phase 4. This placement needs the step-to-step overlap of the selected pages (how many of the pages selected at one step are selected again at the next), which has no analytical source. Phase 4 measures the overlap and then evaluates this placement with the three-tier model of Phase 3.
+- Figures and the per-regime configuration: Phase 5.
+- Prefill, communication between chips and parallelism schemes (multi-chip results remain upper bounds with ideal scaling).
+- Circuit-level design of the memories (the values come from published designs) and memory-controller design beyond Little's law.
+- Dollar cost.
