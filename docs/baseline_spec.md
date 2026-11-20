@@ -175,7 +175,7 @@ Example: at $C = 32\text{K}$, $K_{\text{tok}} = 4096$: $\rho = 0.0625 + 0.125 = 
 | $a_{\text{SRAM}}$ | SRAM area per MB | 0.36 mm²/MB | 0.25 | 1.0 | Nominal: PRESERVE (7 nm L2, Table of DSE parameters), used without node scaling. Low: **ASSUMPTION** (~30% 7→5 nm SRAM shrink). High: LLMET Fig. 4, 2D 1 GB L2 on A100 adds ~1,000 mm² including H-tree routing (read from chart) |
 | $e_{\text{SRAM}}(S)$ | SRAM read energy per bit, by capacity | 3 nm: 0.917 pJ/bit at 128 MB, 2.42 pJ/bit at 1 GB; log-interpolated between | 0.1 pJ/bit | 2.78 pJ/bit | LLMET Table 2 (3 nm and 7 nm planar SRAM); low: MemExplorer Table II (SRAM die, experiment) |
 | $p_{\text{leak}}$ | SRAM background (leakage) power | 30 W/GB | 10 W/GB | 50 W/GB | MemExplorer Table II (10k–50k mW/GB); nominal is the midpoint |
-| $e_{\text{HBM}}$ | HBM read energy per bit | 3.9 pJ/bit | 3.0 pJ/bit | 5.74 pJ/bit | Nominal: HiKV system setup (HBM, following its refs.); low: MemExplorer HBM3E (experiment); high: LLMET Table 2 HBM3E including I/O |
+| $e_{\text{HBM}}$ | HBM read energy per bit | 3.9 pJ/bit | 3.0 pJ/bit | 5.74 pJ/bit | Nominal: HiKV system setup (an HBM2 value, Section V; it matches O'Connor et al.'s 3.97 pJ/bit for HBM2, see `docs/phase3-technologies.md`); low: MemExplorer HBM3E (experiment); high: LLMET Table 2 HBM3E including I/O |
 | $p_{\text{bg,HBM}}$ | HBM background power | 75 mW/GB | 50 | 100 | MemExplorer Table II |
 | $a_{\text{stack}}$ | HBM PHY + controller area per 1024-bit stack interface | 16.2 mm² | — | — | LLMCompass Table II (7 nm: PHY 10.45 mm², controller 5.74 mm²; PHY does not scale with node) |
 | $L_{\text{PHY}}$ | Die-edge length per HBM stack | ~11 mm (HBM3E) | — | ~15 mm (HBM4) | MemExplorer Table II |
