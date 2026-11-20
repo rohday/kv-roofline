@@ -81,7 +81,9 @@ def sweep_workload(
         for budget in grid.sparsity_budgets:
             sparsity = None if budget is None else QuestSparsity(token_budget=budget)
             step = decode_step(model, context, batch, kv_format, sparsity, grid.bytes_per_weight, grid.speculative)
-            published_range = published_range_label_for_model(kv_format, sparsity, context, model.name)
+            published_range = published_range_label_for_model(
+                kv_format, sparsity, context, model.name, transfer=grid.evidence_transfer
+            )
             n_chips = grid.n_chips
             for sram_bw in grid.sram_bandwidths:
                 for sram_mib in grid.sram_mib:

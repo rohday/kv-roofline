@@ -92,8 +92,8 @@ def test_sparsity_labels():
 def test_family_changes_the_label():
     assert published_range_label(INT4, None, 8 * K) == "within"
     assert published_range_label(INT4, None, 8 * K, family="qwen-like") == "beyond-context"
-    assert published_range_label(INT8, None, 4 * K, family="qwen-like") == "within"
-    assert published_range_label(INT8, None, 8 * K, family="qwen-like") == "beyond-context"
+    assert published_range_label(INT8, None, 32 * K, family="qwen-like") == "within"  # FP8 on Qwen3-8B (FlagRot)
+    assert published_range_label(INT8, None, 64 * K, family="qwen-like") == "beyond-context"
 
 
 def test_looser_threshold_never_removes_coverage():

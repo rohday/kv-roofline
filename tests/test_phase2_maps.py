@@ -16,7 +16,7 @@ from kvroofline.evidence.compression_range import (
 )
 from kvroofline.memory.hardware import BASELINE
 from kvroofline.memory.hierarchical_roofline import evaluate
-from kvroofline.workload import BF16, FP8, KV_FORMATS, QuestSparsity, SpeculativeDecoding, decode_step
+from kvroofline.workload import BF16, FP8, INT4, KV_FORMATS, QuestSparsity, SpeculativeDecoding, decode_step
 from kvroofline.workload.model_zoo import PHASE2_MODELS, ZOO
 
 SMALL = replace(PHASE2_GRID, contexts=(2048, 65536), batches=(1, 64))
@@ -35,17 +35,22 @@ def test_existing_models_keep_their_labels():
 
 def test_families_of_the_phase2_models():
     assert model_family("Qwen2.5-14B") == "qwen-like" and model_family("Llama-2-7B") == "llama-like"
-    for name in ("DeepSeek-V3", "Mixtral-8x7B", "Gemma-3-27B", "Jamba-v0.1", "Phi-3-mini-128K", "an unknown model"):
+    expected = {"DeepSeek-V3": "mla", "Mixtral-8x7B": "moe", "gpt-oss-120b": "moe", "Gemma-3-27B": "local-global", "Jamba-v0.1": "hybrid", "Qwen3-Next-80B-A3B": "hybrid"}
+    for name, family in expected.items():
+        assert model_family(name) == family
+    for name in ("Phi-3-mini-128K", "an unknown model"):
         assert model_family(name) is None
     assert set(MODEL_FAMILIES) <= set(PHASE2_MODELS) | {"Llama-3.1-8B", "Llama-3.1-70B"}
+    assert set(PHASE2_MODELS) - set(MODEL_FAMILIES) == {"Phi-3-mini-128K"}
     assert published_range_label_for_model(BF16, QuestSparsity(1024), 8192, "Qwen2.5-14B") == published_range_label(BF16, QuestSparsity(1024), 8192, "qwen-like")
 
 
 def test_models_without_a_family_have_no_compressed_design_in_range():
-    assert published_range_label_for_model(BF16, None, 8192, "DeepSeek-V3") == "uncompressed"
-    assert published_range_label_for_model(BF16, QuestSparsity(8192), 4096, "DeepSeek-V3") == "uncompressed"  # reads everything
+    name = "Phi-3-mini-128K"
+    assert published_range_label_for_model(BF16, None, 8192, name) == "uncompressed"
+    assert published_range_label_for_model(BF16, QuestSparsity(8192), 4096, name) == "uncompressed"  # reads everything
     for kv_format, sparsity in ((FP8, None), (BF16, QuestSparsity(1024))):
-        assert published_range_label_for_model(kv_format, sparsity, 8192, "DeepSeek-V3") == "no-evidence"
+        assert published_range_label_for_model(kv_format, sparsity, 8192, name) == "no-evidence"
 
 
 # --- grids and workload settings ---------------------------------------------------------------------------------
@@ -71,6 +76,16 @@ def test_sweep_uses_the_grids_weight_precision_and_speculation():
         assert base["throughput"] > sweep_workload(m, 4096, 4, grid)[rows.index(base)]["throughput"]
 
 
+def test_sweep_labels_with_direct_evidence():
+    grid = replace(SMALL, kv_formats=(BF16, INT4), sparsity_budgets=(None, 2048), sram_mib=(37.5,), sram_bandwidths=(5.5e12,))
+    m = ZOO["Gemma-3-27B"]
+    family = {(r["kv_format"], r["sparsity_budget"]): r["published_range"] for r in sweep_workload(m, 65536, 1, grid)}
+    direct = {(r["kv_format"], r["sparsity_budget"]): r["published_range"] for r in sweep_workload(m, 65536, 1, replace(grid, evidence_transfer=False))}
+    assert family[("BF16", 2048)] == "within" and direct[("BF16", 2048)] == "no-evidence"
+    assert family[("BF16", 0)] == direct[("BF16", 0)] == "uncompressed"  # budget 0: no sparsity
+    assert DEFAULT_GRID.evidence_transfer and PHASE2_GRID.evidence_transfer
+
+
 def test_chip_counts_hold_the_weights():
     expected = {"Llama-3-8B": 1, "Llama-3-70B": 1, "gpt-oss-120b": 2, "Qwen3-235B-A22B": 4, "Llama-3.1-405B": 8, "DeepSeek-V3": 8}
     for name, n in expected.items():
@@ -92,7 +107,7 @@ def test_summary_counts_add_up():
 
 
 def test_model_without_evidence_wins_only_with_uncompressed_designs_in_range():
-    maps = model_maps(ZOO["DeepSeek-V2-Lite"], (Selection(published_range=True),), SMALL, {"up to HBM4": CONSTRAINT_SETS["up to HBM4"]})
+    maps = model_maps(ZOO["Phi-3-mini-128K"], (Selection(published_range=True),), SMALL, {"up to HBM4": CONSTRAINT_SETS["up to HBM4"]})
     (m,) = maps[("up to HBM4", 1)].values()
     for cell in m.cells.values():
         if cell.design is not None:

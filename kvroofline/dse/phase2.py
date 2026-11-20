@@ -136,10 +136,14 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--ranking", choices=(*RANKINGS, "all"), default="throughput", help="ranking (default: throughput)")
     parser.add_argument("--bytes-per-weight", type=float, default=2.0, help="2 for BF16 weights (default), 1 for FP8")
     parser.add_argument("--speculative", nargs=2, type=float, metavar=("N_DRAFT", "ACCEPTANCE"), help="speculative decoding (default: none)")
+    parser.add_argument(
+        "--direct-evidence", action="store_true",
+        help="count only accuracy evidence measured on each model itself, not evidence of its family (sensitivity case)",
+    )
     parser.add_argument("--out", type=Path, default=Path("results/phase2"), help="output directory (default: results/phase2)")
     args = parser.parse_args(argv)
     spec = None if args.speculative is None else SpeculativeDecoding(int(args.speculative[0]), args.speculative[1])
-    grid = replace(PHASE2_GRID, bytes_per_weight=args.bytes_per_weight, speculative=spec)
+    grid = replace(PHASE2_GRID, bytes_per_weight=args.bytes_per_weight, speculative=spec, evidence_transfer=not args.direct_evidence)
     rankings = RANKINGS if args.ranking == "all" else (args.ranking,)
     selections = tuple(Selection(r, p) for r in rankings for p in (False, True))
     rows = run(tuple(args.models), selections, grid, args.out)
