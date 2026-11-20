@@ -2,7 +2,7 @@
 
 Project context and status: [`MAIN.md`](../MAIN.md). Previous phase: [`phase1-plan.md`](phase1-plan.md), results in Sections 4.6 to 4.8 of [`results.md`](../results.md).
 
-Status: **Agreed** (2026-11-20). All scope decisions are listed in Section 10; questions that arise during implementation are added to Section 11.
+Status: **Done** (2026-11-20). Results, verification and the answers to the questions of Section 1 are in Section 4.9 of [`results.md`](../results.md). All scope decisions are listed in Section 10; questions that arose during implementation were resolved in the sections they concern.
 
 ## 1. Purpose
 
