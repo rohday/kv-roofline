@@ -24,6 +24,7 @@ from kvroofline.memory.hardware import HardwareConfig
 from kvroofline.workload.kv_formats import BF16, KVFormat
 from kvroofline.workload.model_params import ModelConfig
 from kvroofline.workload.sparsity import QuestSparsity
+from kvroofline.workload.speculative import SpeculativeDecoding
 
 
 @dataclass(frozen=True)
@@ -60,8 +61,8 @@ class RooflineResult:
 
     @property
     def throughput(self) -> float:
-        """Tokens per second for the whole batch, from the summed bound."""
-        return self.step.batch / self.t_summed
+        """Tokens per second for the whole batch, from the summed bound (accepted tokens with speculative decoding)."""
+        return self.step.tokens / self.t_summed
 
     @property
     def limiter(self) -> str:
@@ -148,7 +149,8 @@ def evaluate_decode(
     sparsity: QuestSparsity | None = None,
     bytes_per_weight: float = 2.0,
     attention: AttentionShape | AttentionMix | None = None,
+    speculative: SpeculativeDecoding | None = None,
 ) -> RooflineResult:
     """Build the decode step for a workload and evaluate it on `hw`."""
-    step = decode_step(model, context, batch, kv_format, sparsity, bytes_per_weight)
+    step = decode_step(model, context, batch, kv_format, sparsity, bytes_per_weight, speculative)
     return evaluate(step, hw, attention)

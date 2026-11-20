@@ -1,7 +1,12 @@
-"""KV-cache storage formats and their footprint (baseline spec, Section 5).
+"""KV-cache storage formats and their footprint (baseline spec, Section 5; Phase 2 plan, Section 4, item 5).
 
-Quantized formats follow KIVI: group-wise scale and zero-point metadata, and a
-window of the most recent tokens kept at full precision.
+Integer formats follow KIVI: group-wise scale and zero-point metadata, and a
+window of the most recent tokens kept at full precision. FP8 (E4M3) stores one
+byte per element with a per-tensor or per-head scale, whose metadata is
+negligible, and no full-precision window; reading it costs one scale
+multiplication per element.
+
+`KV_FORMATS` holds the formats of the Phase 0 and 1 sweeps; `ALL_KV_FORMATS` adds FP8.
 """
 
 from dataclasses import dataclass
@@ -20,7 +25,8 @@ class KVFormat:
 
     @property
     def is_quantized(self) -> bool:
-        return self.group_size is not None
+        """Stored below BF16 precision (and so dequantized when read)."""
+        return self.bits < 8 * FULL_PRECISION_BYTES
 
     @property
     def effective_bits(self) -> float:
@@ -45,6 +51,8 @@ class KVFormat:
         """
         if not self.is_quantized:
             return self.bits / 8
+        if self.residual_tokens == 0:  # no full-precision window: written once, quantized
+            return self.effective_bits / 8
         return FULL_PRECISION_BYTES + (self.effective_bits / 8 if self.quantized_tokens(context) > 0 else 0.0)
 
     def footprint_bytes(self, kv_elems_per_token: int, context: int) -> float:
@@ -65,4 +73,7 @@ INT2_KIVI = KVFormat(
     name="INT2-KIVI", bits=2, group_size=32, residual_tokens=128, dequant_ops_per_elem=2
 )
 
-KV_FORMATS = {f.name: f for f in (BF16, INT8, INT4, INT2_KIVI)}
+FP8 = KVFormat(name="FP8", bits=8, dequant_ops_per_elem=1)  # E4M3 with a per-tensor or per-head scale
+
+KV_FORMATS = {f.name: f for f in (BF16, INT8, INT4, INT2_KIVI)}  # Phases 0 and 1; analyses iterate over it
+ALL_KV_FORMATS = {**KV_FORMATS, FP8.name: FP8}
