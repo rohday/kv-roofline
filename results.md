@@ -687,10 +687,10 @@ An optional speed target (minimum decode tokens per second per request) excludes
 
 ## 5. Caveats
 
-1. $\eta = 1$: absolute throughput is idealized, and static energy, which scales with step time, is understated. Relative comparisons are less affected. Calibration is pending (validation step).
+1. $\eta = 1$: absolute throughput is idealized, and static energy, which scales with step time, is understated. Relative comparisons are less affected. Calibration is Phase 4.
 2. Uniform KV access: SRAM holds a fraction of the cache proportional to its size. A placement policy that keeps the KV pages actually read (e.g. Quest's selected pages) in SRAM could change finding 2; Section 4.5 evaluates this case analytically as conditions on the attention concentration.
 3. Weights are always streamed from HBM, never kept in SRAM (spec convention 3). This keeps the study KV-focused but contributes to finding 2.
-4. Accuracy is not modeled. KIVI and Quest are each reported accurate on their own; the combination in finding 3 is not validated by either paper.
+4. Accuracy is not modeled. KIVI and Quest are each reported accurate on their own; the combination in finding 3 is not validated by either paper. The rankings restricted to the published accuracy range (Section 4.8) exclude such untested combinations.
 5. HBM upgrades cost little area but significant money, which the model does not include.
 6. Several cost values are marked ASSUMPTION in the spec. The sensitivity analysis (Section 4.4) varies one parameter at a time; it does not test combinations of low and high values.
 7. The nominal compute energy (0.71 pJ/FLOP) is an upper bound that probably includes HBM power, so compute-dominated energy results are uncertain (Section 4.3, finding 3). The power figures of Section 4.8 inherit this, and the static power of the compute die is not modelled.
@@ -698,18 +698,23 @@ An optional speed target (minimum decode tokens per second per request) excludes
 
 ## 6. Open questions
 
-1. Agree on proposed decisions D1–D8 (spec, Section 11).
-2. Fit the attention shape of Section 4.5 (concentration, sink and recent-window shares) to measured attention, and measure the step-to-step overlap of Quest's selected set (caveat 2)?
-3. Replace or supplement the area budget with a budget that binds (power, or monetary cost of HBM)?
-4. Allow combined KIVI + Quest, or restrict to one compression method at a time (caveat 4)?
-5. Add weight residency in SRAM as a sensitivity case (caveat 3)?
-6. Present the capacity-bound regime as one of the recommended regimes?
+Questions raised by the first sweep, with their status after Phase 1:
+
+1. Agree on proposed decisions D1–D8 (spec, Section 11). Open.
+2. Fit the attention shape of Section 4.5 (concentration, sink and recent-window shares) to measured attention, and measure the step-to-step overlap of Quest's selected set (caveat 2). Planned for Phase 4.
+3. Replace or supplement the area budget with a budget that binds (power, or monetary cost of HBM). Addressed in Phase 1: the regime maps take a power cap, the HBM stack limit and the allowed HBM generations as constraints (Section 4.8); dollar cost stays out of scope (`MAIN.md`, Section 7).
+4. Allow combined KIVI + Quest, or restrict to one compression method at a time (caveat 4). Addressed in Phase 1: combinations stay in the sweep, and the rankings restricted to the published accuracy range exclude untested combinations (Section 4.8).
+5. Add weight residency in SRAM as a sensitivity case (caveat 3). Decided for Phase 3: dense-model weights stay in main memory (`MAIN.md`, Section 7).
+6. Present the capacity-bound regime as one of the recommended regimes. Addressed in Phase 1: capacity-bound is one of the three regimes (weight-traffic-bound, KV-traffic-bound, capacity-bound; Section 4.7 and `MAIN.md`, Section 3).
 
 ## 7. Next steps
 
-1. `analysis/regimes`: plots (roofline with operating points, regime heatmaps, Pareto fronts) and regime boundaries.
-2. `validation`: calibrate $\eta$ against measured decode (Chen 2026, SLIM, FlashDecoding++); find a compute energy per FLOP that excludes HBM power.
-3. Final report with one recommended configuration per regime.
+The work is organised in phases (`MAIN.md`, Section 5):
+
+1. Phase 2, model breadth (in progress): models from 1B to 405B and every current attention and feed-forward type, FP8 weights and KV, speculative decoding ([`docs/phase2-plan.md`](docs/phase2-plan.md)).
+2. Phase 3, KV requirements and technology fit.
+3. Phase 4, calibration: measured decode efficiency ($\eta$, against Chen 2026, SLIM and FlashDecoding++), a compute energy per FLOP that excludes HBM power, per-head attention statistics and KV bit-error tolerance.
+4. Phase 5, results and visualization: one memory configuration per regime, and figures (roofline with operating points, regime maps, Pareto fronts).
 
 ## Log
 
