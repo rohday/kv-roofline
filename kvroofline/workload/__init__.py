@@ -10,7 +10,7 @@ from kvroofline.workload.analytical_decode import (
     kv_weight_crossover,
 )
 from kvroofline.workload.attention import AttentionMix, AttentionShape
-from kvroofline.workload.kv_formats import BF16, INT2_KIVI, INT4, INT8, KV_FORMATS, KVFormat
+from kvroofline.workload.kv_formats import ALL_KV_FORMATS, BF16, FP8, INT2_KIVI, INT4, INT8, KV_FORMATS, KVFormat
 from kvroofline.workload.model_params import (
     ATTENTION,
     LATENT,
@@ -23,11 +23,14 @@ from kvroofline.workload.model_params import (
     MoESpec,
 )
 from kvroofline.workload.sparsity import QuestSparsity
+from kvroofline.workload.speculative import SpeculativeDecoding
 
 __all__ = [
+    "ALL_KV_FORMATS",
     "ATTENTION",
     "BF16",
     "DATA_CLASSES",
+    "FP8",
     "INT2_KIVI",
     "INT4",
     "INT8",
@@ -46,6 +49,7 @@ __all__ = [
     "ModelConfig",
     "MoESpec",
     "QuestSparsity",
+    "SpeculativeDecoding",
     "decode_step",
     "flat_roofline_time",
     "hbm_capacity_context",

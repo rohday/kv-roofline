@@ -30,7 +30,7 @@ def sram_read_pj_per_bit(capacity_bytes: float, params: CostParams = NOMINAL) ->
 class EnergyBreakdown:
     """Energy of one decode step for the whole batch, in joules."""
 
-    batch: int
+    batch: float  # tokens generated in the step: the batch size, or more with speculative decoding
     step_time: float  # s
     compute: float
     dequant: float
@@ -101,7 +101,7 @@ def step_energy(
     t = result.t_summed
     hbm_j_per_byte = 8 * (hbm or hbm_config(hw.hbm_bandwidth)).generation.read_pj_per_bit * params.hbm_read_energy_scale * PJ
     return EnergyBreakdown(
-        batch=step.batch,
+        batch=step.tokens,  # energy per token divides by the tokens generated
         step_time=t,
         compute=(step.flops_dense + step.flops_attn + step.flops_state) * params.op_pj * PJ,
         dequant=step.ops_dequant * params.deq_op_pj * PJ,
