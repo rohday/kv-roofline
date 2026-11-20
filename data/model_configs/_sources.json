@@ -1,0 +1,254 @@
+{
+  "Llama-3.2-1B": {
+    "tried": [
+      "meta-llama/Llama-3.2-1B: 401"
+    ],
+    "repo": "unsloth/Llama-3.2-1B",
+    "safetensors": {
+      "parameters": {
+        "BF16": 1235814400
+      },
+      "total": 1235814400
+    }
+  },
+  "Llama-3.2-3B": {
+    "tried": [
+      "meta-llama/Llama-3.2-3B: 401"
+    ],
+    "repo": "unsloth/Llama-3.2-3B",
+    "safetensors": {
+      "parameters": {
+        "BF16": 3212749824
+      },
+      "total": 3212749824
+    }
+  },
+  "Llama-3-8B": {
+    "tried": [
+      "meta-llama/Meta-Llama-3-8B: 401"
+    ],
+    "repo": "unsloth/llama-3-8b",
+    "safetensors": {
+      "parameters": {
+        "BF16": 8030261248
+      },
+      "total": 8030261248
+    }
+  },
+  "Llama-3.1-8B": {
+    "tried": [
+      "meta-llama/Llama-3.1-8B: 401"
+    ],
+    "repo": "unsloth/Meta-Llama-3.1-8B",
+    "safetensors": {
+      "parameters": {
+        "BF16": 8030261248
+      },
+      "total": 8030261248
+    }
+  },
+  "Llama-3-70B": {
+    "tried": [
+      "meta-llama/Meta-Llama-3-70B: 401",
+      "unsloth/llama-3-70b: 401"
+    ],
+    "repo": "NousResearch/Meta-Llama-3-70B",
+    "safetensors": {
+      "parameters": {
+        "BF16": 70553706496
+      },
+      "total": 70553706496
+    }
+  },
+  "Llama-3.1-70B": {
+    "tried": [
+      "meta-llama/Llama-3.1-70B: 401"
+    ],
+    "repo": "unsloth/Meta-Llama-3.1-70B",
+    "safetensors": {
+      "parameters": {
+        "BF16": 70553706496
+      },
+      "total": 70553706496
+    }
+  },
+  "Llama-3.1-405B": {
+    "tried": [
+      "meta-llama/Llama-3.1-405B: 401",
+      "unsloth/Meta-Llama-3.1-405B-Instruct: 401"
+    ],
+    "repo": "NousResearch/Hermes-3-Llama-3.1-405B",
+    "safetensors": {
+      "parameters": {
+        "BF16": 405853388800
+      },
+      "total": 405853388800
+    }
+  },
+  "Qwen2.5-14B": {
+    "tried": [],
+    "repo": "Qwen/Qwen2.5-14B",
+    "safetensors": {
+      "parameters": {
+        "BF16": 14770033664
+      },
+      "total": 14770033664
+    }
+  },
+  "Llama-2-7B": {
+    "tried": [
+      "meta-llama/Llama-2-7b-hf: 401"
+    ],
+    "repo": "NousResearch/Llama-2-7b-hf",
+    "safetensors": {
+      "parameters": {
+        "F32": 2048,
+        "F16": 6738415616
+      },
+      "total": 6738417664
+    }
+  },
+  "Phi-3-mini-128K": {
+    "tried": [],
+    "repo": "microsoft/Phi-3-mini-128k-instruct",
+    "safetensors": {
+      "parameters": {
+        "BF16": 3821079552
+      },
+      "total": 3821079552
+    }
+  },
+  "Mistral-7B-v0.1": {
+    "tried": [],
+    "repo": "mistralai/Mistral-7B-v0.1",
+    "safetensors": {
+      "parameters": {
+        "BF16": 7241732096
+      },
+      "total": 7241732096
+    }
+  },
+  "Gemma-2-9B": {
+    "tried": [
+      "google/gemma-2-9b: 401"
+    ],
+    "repo": "unsloth/gemma-2-9b",
+    "safetensors": {
+      "parameters": {
+        "BF16": 9241705984
+      },
+      "total": 9241705984
+    }
+  },
+  "Gemma-3-4B": {
+    "tried": [
+      "google/gemma-3-4b-pt: 401"
+    ],
+    "repo": "unsloth/gemma-3-4b-pt",
+    "safetensors": {
+      "parameters": {
+        "BF16": 4300079472
+      },
+      "total": 4300079472
+    }
+  },
+  "Gemma-3-27B": {
+    "tried": [
+      "google/gemma-3-27b-pt: 401"
+    ],
+    "repo": "unsloth/gemma-3-27b-pt",
+    "safetensors": {
+      "parameters": {
+        "BF16": 27432406640
+      },
+      "total": 27432406640
+    }
+  },
+  "Mixtral-8x7B": {
+    "tried": [],
+    "repo": "mistralai/Mixtral-8x7B-v0.1",
+    "safetensors": {
+      "parameters": {
+        "BF16": 46702792704
+      },
+      "total": 46702792704
+    }
+  },
+  "Qwen3-30B-A3B": {
+    "tried": [],
+    "repo": "Qwen/Qwen3-30B-A3B",
+    "safetensors": {
+      "parameters": {
+        "BF16": 30532122624
+      },
+      "total": 30532122624
+    }
+  },
+  "Qwen3-235B-A22B": {
+    "tried": [],
+    "repo": "Qwen/Qwen3-235B-A22B",
+    "safetensors": {
+      "parameters": {
+        "BF16": 235093634560
+      },
+      "total": 235093634560
+    }
+  },
+  "gpt-oss-120b": {
+    "tried": [],
+    "repo": "openai/gpt-oss-120b",
+    "safetensors": {
+      "parameters": {
+        "BF16": 2167371072,
+        "U8": 114661785600
+      },
+      "total": 116829156672
+    }
+  },
+  "DeepSeek-V2-Lite": {
+    "tried": [],
+    "repo": "deepseek-ai/DeepSeek-V2-Lite",
+    "safetensors": {
+      "parameters": {
+        "BF16": 15706484224
+      },
+      "total": 15706484224
+    }
+  },
+  "DeepSeek-V3": {
+    "tried": [],
+    "repo": "deepseek-ai/DeepSeek-V3",
+    "safetensors": {
+      "parameters": {
+        "BF16": 3918786560,
+        "F8_E4M3": 680571043840,
+        "F32": 15104
+      },
+      "total": 684489845504
+    }
+  },
+  "Jamba-v0.1": {
+    "tried": [
+      "ai21labs/AI21-Jamba-Mini-1.5: 401",
+      "ai21labs/AI21-Jamba-1.5-Mini: 401"
+    ],
+    "repo": "ai21labs/Jamba-v0.1",
+    "safetensors": {
+      "parameters": {
+        "BF16": 51566653312,
+        "F32": 3670016
+      },
+      "total": 51570323328
+    }
+  },
+  "Qwen3-Next-80B-A3B": {
+    "tried": [],
+    "repo": "Qwen/Qwen3-Next-80B-A3B-Instruct",
+    "safetensors": {
+      "parameters": {
+        "BF16": 81324862720
+      },
+      "total": 81324862720
+    }
+  }
+}

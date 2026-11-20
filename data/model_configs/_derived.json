@@ -1,0 +1,877 @@
+[
+  {
+    "name": "DeepSeek-V2-Lite",
+    "type": "deepseek_v2",
+    "layers": 27,
+    "d_model": 2048,
+    "vocab": 102400,
+    "tied": false,
+    "attn": "MLA",
+    "ffn": "MoE",
+    "experts": "64 routed + 2 shared, top-6; first 1 layers dense",
+    "mla": {
+      "heads": 16,
+      "d_c": 512,
+      "d_r": 64
+    },
+    "mtp_layers": 0,
+    "params_total": 15706484224,
+    "params_active": 2661150208,
+    "params_read_per_step_b1": 2451435008,
+    "groups": [
+      {
+        "kind": "latent",
+        "layers": 27,
+        "elems_per_layer": 576,
+        "window": null
+      }
+    ],
+    "kv_bytes_per_token_bf16_full": 31104,
+    "kv_bytes_per_token_bf16_global_only": 31104,
+    "recurrent_state_elems_per_request": 0,
+    "I_kv_bf16": 30.22222222222222,
+    "native_context": 163840,
+    "heads": [
+      16,
+      16,
+      null
+    ],
+    "safetensors_total": 15706484224,
+    "safetensors_dtypes": {
+      "BF16": 15706484224
+    },
+    "repo": "deepseek-ai/DeepSeek-V2-Lite",
+    "diff_vs_safetensors": 0.0
+  },
+  {
+    "name": "DeepSeek-V3",
+    "type": "deepseek_v3",
+    "layers": 61,
+    "d_model": 7168,
+    "vocab": 129280,
+    "tied": false,
+    "attn": "MLA",
+    "ffn": "MoE",
+    "experts": "256 routed + 1 shared, top-8; first 3 layers dense",
+    "mla": {
+      "heads": 128,
+      "d_c": 512,
+      "d_r": 64
+    },
+    "mtp_layers": 1,
+    "params_total": 671026419200,
+    "params_active": 37552297472,
+    "params_read_per_step_b1": 36625618432,
+    "groups": [
+      {
+        "kind": "latent",
+        "layers": 61,
+        "elems_per_layer": 576,
+        "window": null
+      }
+    ],
+    "kv_bytes_per_token_bf16_full": 70272,
+    "kv_bytes_per_token_bf16_global_only": 70272,
+    "recurrent_state_elems_per_request": 0,
+    "I_kv_bf16": 241.77777777777777,
+    "native_context": 163840,
+    "heads": [
+      128,
+      128,
+      null
+    ],
+    "safetensors_total": 684489845504,
+    "safetensors_dtypes": {
+      "BF16": 3918786560,
+      "F8_E4M3": 680571043840,
+      "F32": 15104
+    },
+    "repo": "deepseek-ai/DeepSeek-V3",
+    "diff_vs_safetensors": -0.019669285662063666
+  },
+  {
+    "name": "Gemma-2-9B",
+    "type": "gemma2",
+    "layers": 42,
+    "d_model": 3584,
+    "vocab": 256000,
+    "tied": true,
+    "attn": "GQA local-global",
+    "ffn": "dense",
+    "params_total": 9241705984,
+    "params_active": 9241705984,
+    "params_read_per_step_b1": 9241705984,
+    "groups": [
+      {
+        "kind": "window",
+        "layers": 21,
+        "elems_per_layer": 4096,
+        "window": 4096
+      },
+      {
+        "kind": "global",
+        "layers": 21,
+        "elems_per_layer": 4096,
+        "window": null
+      }
+    ],
+    "kv_bytes_per_token_bf16_full": 344064,
+    "kv_bytes_per_token_bf16_global_only": 172032,
+    "recurrent_state_elems_per_request": 0,
+    "I_kv_bf16": 2.0,
+    "native_context": 8192,
+    "heads": [
+      16,
+      8,
+      256
+    ],
+    "safetensors_total": 9241705984,
+    "safetensors_dtypes": {
+      "BF16": 9241705984
+    },
+    "repo": "unsloth/gemma-2-9b",
+    "diff_vs_safetensors": 0.0
+  },
+  {
+    "name": "Gemma-3-27B",
+    "type": "gemma3",
+    "layers": 62,
+    "d_model": 5376,
+    "vocab": 262208,
+    "tied": true,
+    "attn": "GQA local-global",
+    "ffn": "dense",
+    "params_total": 27009346304,
+    "params_active": 27009346304,
+    "params_read_per_step_b1": 27009346304,
+    "groups": [
+      {
+        "kind": "window",
+        "layers": 52,
+        "elems_per_layer": 4096,
+        "window": 1024
+      },
+      {
+        "kind": "global",
+        "layers": 10,
+        "elems_per_layer": 4096,
+        "window": null
+      }
+    ],
+    "kv_bytes_per_token_bf16_full": 507904,
+    "kv_bytes_per_token_bf16_global_only": 81920,
+    "recurrent_state_elems_per_request": 0,
+    "I_kv_bf16": 2.0,
+    "native_context": 131072,
+    "heads": [
+      32,
+      16,
+      128
+    ],
+    "safetensors_total": 27432406640,
+    "safetensors_dtypes": {
+      "BF16": 27432406640
+    },
+    "repo": "unsloth/gemma-3-27b-pt",
+    "diff_vs_safetensors": -0.015421918373837579
+  },
+  {
+    "name": "Gemma-3-4B",
+    "type": "gemma3",
+    "layers": 34,
+    "d_model": 2560,
+    "vocab": 262208,
+    "tied": true,
+    "attn": "GQA local-global",
+    "ffn": "dense",
+    "params_total": 3880263168,
+    "params_active": 3880263168,
+    "params_read_per_step_b1": 3880263168,
+    "groups": [
+      {
+        "kind": "window",
+        "layers": 29,
+        "elems_per_layer": 2048,
+        "window": 1024
+      },
+      {
+        "kind": "global",
+        "layers": 5,
+        "elems_per_layer": 2048,
+        "window": null
+      }
+    ],
+    "kv_bytes_per_token_bf16_full": 139264,
+    "kv_bytes_per_token_bf16_global_only": 20480,
+    "recurrent_state_elems_per_request": 0,
+    "I_kv_bf16": 2.0,
+    "native_context": 131072,
+    "heads": [
+      8,
+      4,
+      256
+    ],
+    "safetensors_total": 4300079472,
+    "safetensors_dtypes": {
+      "BF16": 4300079472
+    },
+    "repo": "unsloth/gemma-3-4b-pt",
+    "diff_vs_safetensors": -0.09762989422256892
+  },
+  {
+    "name": "gpt-oss-120b",
+    "type": "gpt_oss",
+    "layers": 36,
+    "d_model": 2880,
+    "vocab": 201088,
+    "tied": false,
+    "attn": "GQA local-global",
+    "ffn": "MoE",
+    "experts": "128 routed, top-4",
+    "params_total": 116829156672,
+    "params_active": 5711982912,
+    "params_read_per_step_b1": 5132849472,
+    "groups": [
+      {
+        "kind": "window",
+        "layers": 18,
+        "elems_per_layer": 1024,
+        "window": 128
+      },
+      {
+        "kind": "global",
+        "layers": 18,
+        "elems_per_layer": 1024,
+        "window": null
+      }
+    ],
+    "kv_bytes_per_token_bf16_full": 73728,
+    "kv_bytes_per_token_bf16_global_only": 36864,
+    "recurrent_state_elems_per_request": 0,
+    "I_kv_bf16": 8.0,
+    "native_context": 131072,
+    "heads": [
+      64,
+      8,
+      64
+    ],
+    "safetensors_total": 116829156672,
+    "safetensors_dtypes": {
+      "BF16": 2167371072,
+      "U8": 114661785600
+    },
+    "repo": "openai/gpt-oss-120b",
+    "diff_vs_safetensors": 0.0
+  },
+  {
+    "name": "Jamba-v0.1",
+    "type": "jamba",
+    "layers": 32,
+    "d_model": 4096,
+    "vocab": 65536,
+    "tied": false,
+    "attn": "hybrid: 4 attention (GQA) + 28 Mamba",
+    "ffn": "MoE",
+    "experts": "16 routed, top-2, on 16 of 32 layers",
+    "params_total": 51570323328,
+    "params_active": 12110311296,
+    "params_read_per_step_b1": 11841875840,
+    "groups": [
+      {
+        "kind": "global",
+        "layers": 4,
+        "elems_per_layer": 2048,
+        "window": null
+      },
+      {
+        "kind": "recurrent",
+        "layers": 28,
+        "elems_per_layer": 155648,
+        "window": null
+      }
+    ],
+    "kv_bytes_per_token_bf16_full": 16384,
+    "kv_bytes_per_token_bf16_global_only": 16384,
+    "recurrent_state_elems_per_request": 4358144,
+    "I_kv_bf16": 4.0,
+    "native_context": 262144,
+    "heads": [
+      32,
+      8,
+      128
+    ],
+    "safetensors_total": 51570323328,
+    "safetensors_dtypes": {
+      "BF16": 51566653312,
+      "F32": 3670016
+    },
+    "repo": "ai21labs/Jamba-v0.1",
+    "diff_vs_safetensors": 0.0
+  },
+  {
+    "name": "Llama-2-7B",
+    "type": "llama",
+    "layers": 32,
+    "d_model": 4096,
+    "vocab": 32000,
+    "tied": false,
+    "attn": "MHA",
+    "ffn": "dense",
+    "params_total": 6738415616,
+    "params_active": 6738415616,
+    "params_read_per_step_b1": 6607343616,
+    "groups": [
+      {
+        "kind": "global",
+        "layers": 32,
+        "elems_per_layer": 8192,
+        "window": null
+      }
+    ],
+    "kv_bytes_per_token_bf16_full": 524288,
+    "kv_bytes_per_token_bf16_global_only": 524288,
+    "recurrent_state_elems_per_request": 0,
+    "I_kv_bf16": 1.0,
+    "native_context": 4096,
+    "heads": [
+      32,
+      32,
+      128
+    ],
+    "safetensors_total": 6738417664,
+    "safetensors_dtypes": {
+      "F32": 2048,
+      "F16": 6738415616
+    },
+    "repo": "NousResearch/Llama-2-7b-hf",
+    "diff_vs_safetensors": -3.0392891953573033e-07
+  },
+  {
+    "name": "Llama-3-70B",
+    "type": "llama",
+    "layers": 80,
+    "d_model": 8192,
+    "vocab": 128256,
+    "tied": false,
+    "attn": "GQA",
+    "ffn": "dense",
+    "params_total": 70553706496,
+    "params_active": 70553706496,
+    "params_read_per_step_b1": 69503033344,
+    "groups": [
+      {
+        "kind": "global",
+        "layers": 80,
+        "elems_per_layer": 2048,
+        "window": null
+      }
+    ],
+    "kv_bytes_per_token_bf16_full": 327680,
+    "kv_bytes_per_token_bf16_global_only": 327680,
+    "recurrent_state_elems_per_request": 0,
+    "I_kv_bf16": 8.0,
+    "native_context": 8192,
+    "heads": [
+      64,
+      8,
+      128
+    ],
+    "safetensors_total": 70553706496,
+    "safetensors_dtypes": {
+      "BF16": 70553706496
+    },
+    "repo": "NousResearch/Meta-Llama-3-70B",
+    "diff_vs_safetensors": 0.0
+  },
+  {
+    "name": "Llama-3-8B",
+    "type": "llama",
+    "layers": 32,
+    "d_model": 4096,
+    "vocab": 128256,
+    "tied": false,
+    "attn": "GQA",
+    "ffn": "dense",
+    "params_total": 8030261248,
+    "params_active": 8030261248,
+    "params_read_per_step_b1": 7504924672,
+    "groups": [
+      {
+        "kind": "global",
+        "layers": 32,
+        "elems_per_layer": 2048,
+        "window": null
+      }
+    ],
+    "kv_bytes_per_token_bf16_full": 131072,
+    "kv_bytes_per_token_bf16_global_only": 131072,
+    "recurrent_state_elems_per_request": 0,
+    "I_kv_bf16": 4.0,
+    "native_context": 8192,
+    "heads": [
+      32,
+      8,
+      128
+    ],
+    "safetensors_total": 8030261248,
+    "safetensors_dtypes": {
+      "BF16": 8030261248
+    },
+    "repo": "unsloth/llama-3-8b",
+    "diff_vs_safetensors": 0.0
+  },
+  {
+    "name": "Llama-3.1-405B",
+    "type": "llama",
+    "layers": 126,
+    "d_model": 16384,
+    "vocab": 128256,
+    "tied": false,
+    "attn": "GQA",
+    "ffn": "dense",
+    "params_total": 405853388800,
+    "params_active": 405853388800,
+    "params_read_per_step_b1": 403752042496,
+    "groups": [
+      {
+        "kind": "global",
+        "layers": 126,
+        "elems_per_layer": 2048,
+        "window": null
+      }
+    ],
+    "kv_bytes_per_token_bf16_full": 516096,
+    "kv_bytes_per_token_bf16_global_only": 516096,
+    "recurrent_state_elems_per_request": 0,
+    "I_kv_bf16": 16.0,
+    "native_context": 131072,
+    "heads": [
+      128,
+      8,
+      128
+    ],
+    "safetensors_total": 405853388800,
+    "safetensors_dtypes": {
+      "BF16": 405853388800
+    },
+    "repo": "NousResearch/Hermes-3-Llama-3.1-405B",
+    "diff_vs_safetensors": 0.0
+  },
+  {
+    "name": "Llama-3.1-70B",
+    "type": "llama",
+    "layers": 80,
+    "d_model": 8192,
+    "vocab": 128256,
+    "tied": false,
+    "attn": "GQA",
+    "ffn": "dense",
+    "params_total": 70553706496,
+    "params_active": 70553706496,
+    "params_read_per_step_b1": 69503033344,
+    "groups": [
+      {
+        "kind": "global",
+        "layers": 80,
+        "elems_per_layer": 2048,
+        "window": null
+      }
+    ],
+    "kv_bytes_per_token_bf16_full": 327680,
+    "kv_bytes_per_token_bf16_global_only": 327680,
+    "recurrent_state_elems_per_request": 0,
+    "I_kv_bf16": 8.0,
+    "native_context": 131072,
+    "heads": [
+      64,
+      8,
+      128
+    ],
+    "safetensors_total": 70553706496,
+    "safetensors_dtypes": {
+      "BF16": 70553706496
+    },
+    "repo": "unsloth/Meta-Llama-3.1-70B",
+    "diff_vs_safetensors": 0.0
+  },
+  {
+    "name": "Llama-3.1-8B",
+    "type": "llama",
+    "layers": 32,
+    "d_model": 4096,
+    "vocab": 128256,
+    "tied": false,
+    "attn": "GQA",
+    "ffn": "dense",
+    "params_total": 8030261248,
+    "params_active": 8030261248,
+    "params_read_per_step_b1": 7504924672,
+    "groups": [
+      {
+        "kind": "global",
+        "layers": 32,
+        "elems_per_layer": 2048,
+        "window": null
+      }
+    ],
+    "kv_bytes_per_token_bf16_full": 131072,
+    "kv_bytes_per_token_bf16_global_only": 131072,
+    "recurrent_state_elems_per_request": 0,
+    "I_kv_bf16": 4.0,
+    "native_context": 131072,
+    "heads": [
+      32,
+      8,
+      128
+    ],
+    "safetensors_total": 8030261248,
+    "safetensors_dtypes": {
+      "BF16": 8030261248
+    },
+    "repo": "unsloth/Meta-Llama-3.1-8B",
+    "diff_vs_safetensors": 0.0
+  },
+  {
+    "name": "Llama-3.2-1B",
+    "type": "llama",
+    "layers": 16,
+    "d_model": 2048,
+    "vocab": 128256,
+    "tied": true,
+    "attn": "GQA",
+    "ffn": "dense",
+    "params_total": 1235814400,
+    "params_active": 1235814400,
+    "params_read_per_step_b1": 1235814400,
+    "groups": [
+      {
+        "kind": "global",
+        "layers": 16,
+        "elems_per_layer": 1024,
+        "window": null
+      }
+    ],
+    "kv_bytes_per_token_bf16_full": 32768,
+    "kv_bytes_per_token_bf16_global_only": 32768,
+    "recurrent_state_elems_per_request": 0,
+    "I_kv_bf16": 4.0,
+    "native_context": 131072,
+    "heads": [
+      32,
+      8,
+      64
+    ],
+    "safetensors_total": 1235814400,
+    "safetensors_dtypes": {
+      "BF16": 1235814400
+    },
+    "repo": "unsloth/Llama-3.2-1B",
+    "diff_vs_safetensors": 0.0
+  },
+  {
+    "name": "Llama-3.2-3B",
+    "type": "llama",
+    "layers": 28,
+    "d_model": 3072,
+    "vocab": 128256,
+    "tied": true,
+    "attn": "GQA",
+    "ffn": "dense",
+    "params_total": 3212749824,
+    "params_active": 3212749824,
+    "params_read_per_step_b1": 3212749824,
+    "groups": [
+      {
+        "kind": "global",
+        "layers": 28,
+        "elems_per_layer": 2048,
+        "window": null
+      }
+    ],
+    "kv_bytes_per_token_bf16_full": 114688,
+    "kv_bytes_per_token_bf16_global_only": 114688,
+    "recurrent_state_elems_per_request": 0,
+    "I_kv_bf16": 3.0,
+    "native_context": 131072,
+    "heads": [
+      24,
+      8,
+      128
+    ],
+    "safetensors_total": 3212749824,
+    "safetensors_dtypes": {
+      "BF16": 3212749824
+    },
+    "repo": "unsloth/Llama-3.2-3B",
+    "diff_vs_safetensors": 0.0
+  },
+  {
+    "name": "Mistral-7B-v0.1",
+    "type": "mistral",
+    "layers": 32,
+    "d_model": 4096,
+    "vocab": 32000,
+    "tied": false,
+    "attn": "GQA",
+    "ffn": "dense",
+    "params_total": 7241732096,
+    "params_active": 7241732096,
+    "params_read_per_step_b1": 7110660096,
+    "groups": [
+      {
+        "kind": "window",
+        "layers": 32,
+        "elems_per_layer": 2048,
+        "window": 4096
+      }
+    ],
+    "kv_bytes_per_token_bf16_full": 131072,
+    "kv_bytes_per_token_bf16_global_only": 0,
+    "recurrent_state_elems_per_request": 0,
+    "I_kv_bf16": 4.0,
+    "native_context": 32768,
+    "heads": [
+      32,
+      8,
+      128
+    ],
+    "safetensors_total": 7241732096,
+    "safetensors_dtypes": {
+      "BF16": 7241732096
+    },
+    "repo": "mistralai/Mistral-7B-v0.1",
+    "diff_vs_safetensors": 0.0
+  },
+  {
+    "name": "Mixtral-8x7B",
+    "type": "mixtral",
+    "layers": 32,
+    "d_model": 4096,
+    "vocab": 32000,
+    "tied": false,
+    "attn": "GQA",
+    "ffn": "MoE",
+    "experts": "8 routed, top-2",
+    "params_total": 46702792704,
+    "params_active": 12879925248,
+    "params_read_per_step_b1": 12748853248,
+    "groups": [
+      {
+        "kind": "global",
+        "layers": 32,
+        "elems_per_layer": 2048,
+        "window": null
+      }
+    ],
+    "kv_bytes_per_token_bf16_full": 131072,
+    "kv_bytes_per_token_bf16_global_only": 131072,
+    "recurrent_state_elems_per_request": 0,
+    "I_kv_bf16": 4.0,
+    "native_context": 32768,
+    "heads": [
+      32,
+      8,
+      128
+    ],
+    "safetensors_total": 46702792704,
+    "safetensors_dtypes": {
+      "BF16": 46702792704
+    },
+    "repo": "mistralai/Mixtral-8x7B-v0.1",
+    "diff_vs_safetensors": 0.0
+  },
+  {
+    "name": "Phi-3-mini-128K",
+    "type": "phi3",
+    "layers": 32,
+    "d_model": 3072,
+    "vocab": 32064,
+    "tied": false,
+    "attn": "MHA",
+    "ffn": "dense",
+    "params_total": 3821079552,
+    "params_active": 3821079552,
+    "params_read_per_step_b1": 3722578944,
+    "groups": [
+      {
+        "kind": "global",
+        "layers": 32,
+        "elems_per_layer": 6144,
+        "window": null
+      }
+    ],
+    "kv_bytes_per_token_bf16_full": 393216,
+    "kv_bytes_per_token_bf16_global_only": 393216,
+    "recurrent_state_elems_per_request": 0,
+    "I_kv_bf16": 1.0,
+    "native_context": 131072,
+    "heads": [
+      32,
+      32,
+      96
+    ],
+    "safetensors_total": 3821079552,
+    "safetensors_dtypes": {
+      "BF16": 3821079552
+    },
+    "repo": "microsoft/Phi-3-mini-128k-instruct",
+    "diff_vs_safetensors": 0.0
+  },
+  {
+    "name": "Qwen2.5-14B",
+    "type": "qwen2",
+    "layers": 48,
+    "d_model": 5120,
+    "vocab": 152064,
+    "tied": false,
+    "attn": "GQA",
+    "ffn": "dense",
+    "params_total": 14770033664,
+    "params_active": 14770033664,
+    "params_read_per_step_b1": 13991465984,
+    "groups": [
+      {
+        "kind": "global",
+        "layers": 48,
+        "elems_per_layer": 2048,
+        "window": null
+      }
+    ],
+    "kv_bytes_per_token_bf16_full": 196608,
+    "kv_bytes_per_token_bf16_global_only": 196608,
+    "recurrent_state_elems_per_request": 0,
+    "I_kv_bf16": 5.0,
+    "native_context": 131072,
+    "heads": [
+      40,
+      8,
+      128
+    ],
+    "safetensors_total": 14770033664,
+    "safetensors_dtypes": {
+      "BF16": 14770033664
+    },
+    "repo": "Qwen/Qwen2.5-14B",
+    "diff_vs_safetensors": 0.0
+  },
+  {
+    "name": "Qwen3-235B-A22B",
+    "type": "qwen3_moe",
+    "layers": 94,
+    "d_model": 4096,
+    "vocab": 151936,
+    "tied": false,
+    "attn": "GQA",
+    "ffn": "MoE",
+    "experts": "128 routed, top-8",
+    "params_total": 235093634560,
+    "params_active": 22190763520,
+    "params_read_per_step_b1": 21568433664,
+    "groups": [
+      {
+        "kind": "global",
+        "layers": 94,
+        "elems_per_layer": 1024,
+        "window": null
+      }
+    ],
+    "kv_bytes_per_token_bf16_full": 192512,
+    "kv_bytes_per_token_bf16_global_only": 192512,
+    "recurrent_state_elems_per_request": 0,
+    "I_kv_bf16": 16.0,
+    "native_context": 40960,
+    "heads": [
+      64,
+      4,
+      128
+    ],
+    "safetensors_total": 235093634560,
+    "safetensors_dtypes": {
+      "BF16": 235093634560
+    },
+    "repo": "Qwen/Qwen3-235B-A22B",
+    "diff_vs_safetensors": 0.0
+  },
+  {
+    "name": "Qwen3-30B-A3B",
+    "type": "qwen3_moe",
+    "layers": 48,
+    "d_model": 2048,
+    "vocab": 151936,
+    "tied": false,
+    "attn": "GQA",
+    "ffn": "MoE",
+    "experts": "128 routed, top-8",
+    "params_total": 30532122624,
+    "params_active": 3353032704,
+    "params_read_per_step_b1": 3041867776,
+    "groups": [
+      {
+        "kind": "global",
+        "layers": 48,
+        "elems_per_layer": 1024,
+        "window": null
+      }
+    ],
+    "kv_bytes_per_token_bf16_full": 98304,
+    "kv_bytes_per_token_bf16_global_only": 98304,
+    "recurrent_state_elems_per_request": 0,
+    "I_kv_bf16": 8.0,
+    "native_context": 40960,
+    "heads": [
+      32,
+      4,
+      128
+    ],
+    "safetensors_total": 30532122624,
+    "safetensors_dtypes": {
+      "BF16": 30532122624
+    },
+    "repo": "Qwen/Qwen3-30B-A3B",
+    "diff_vs_safetensors": 0.0
+  },
+  {
+    "name": "Qwen3-Next-80B-A3B",
+    "type": "qwen3_next",
+    "layers": 48,
+    "d_model": 2048,
+    "vocab": 151936,
+    "tied": false,
+    "attn": "hybrid: 12 gated attention (GQA) + 36 Gated DeltaNet",
+    "ffn": "MoE",
+    "experts": "512 routed + 1 shared, top-10",
+    "params_total": 79674391296,
+    "params_active": 3874929408,
+    "params_read_per_step_b1": 3563764480,
+    "groups": [
+      {
+        "kind": "global",
+        "layers": 12,
+        "elems_per_layer": 1024,
+        "window": null
+      },
+      {
+        "kind": "recurrent",
+        "layers": 36,
+        "elems_per_layer": 548864,
+        "window": null
+      }
+    ],
+    "kv_bytes_per_token_bf16_full": 24576,
+    "kv_bytes_per_token_bf16_global_only": 24576,
+    "recurrent_state_elems_per_request": 19759104,
+    "I_kv_bf16": 8.0,
+    "native_context": 262144,
+    "heads": [
+      16,
+      2,
+      256
+    ],
+    "safetensors_total": 81324862720,
+    "safetensors_dtypes": {
+      "BF16": 81324862720
+    },
+    "repo": "Qwen/Qwen3-Next-80B-A3B-Instruct",
+    "diff_vs_safetensors": -0.020294795082317477
+  }
+]
