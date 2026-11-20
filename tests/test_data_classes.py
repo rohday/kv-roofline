@@ -33,7 +33,7 @@ def test_classes_sum_to_the_step_totals(name):
                 assert read == pytest.approx(s.weight_bytes + s.kv_traffic_bytes + s.state_footprint_bytes, rel=1e-12)
                 assert stored == pytest.approx(s.weight_capacity_bytes + s.kv_footprint_bytes + s.state_footprint_bytes, rel=1e-12)
                 assert names(s) == [n for n in DATA_CLASSES if n in names(s)]  # reporting order
-                assert all(r.granularity_bytes is None and r.lifetime_steps is None for r in s.data_classes)
+                assert all(r.granularity_bytes > 0 for r in s.data_classes)  # Phase 3: filled for every class
 
 
 def test_classes_present_per_architecture():

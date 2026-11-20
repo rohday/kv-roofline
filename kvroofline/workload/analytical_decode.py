@@ -18,16 +18,18 @@ HBM must still store every expert.
 
 Per-class record (Phase 2 plan, Section 4, item 9; MAIN.md, Section 5): every step
 also reports, for each data class, the bytes read, the bytes written and the
-footprint, for the KV requirements of Phase 3. Access granularity and data lifetime
-are left empty for Phase 3. The record is a report: step time and energy use the
+footprint, for the KV requirements of Phase 3. Phase 3 (plan, Section 4, item 1) adds
+the access granularity and the data lifetime of each class (`class_granularity` and
+`class_lifetime_steps` below). The record is a report: step time and energy use the
 totals above, and the bytes written for the new token (at most 1/C of the KV bytes
 read) are not added to them.
 """
 
+import math
 from dataclasses import dataclass
 
 from kvroofline.workload.kv_formats import BF16, FULL_PRECISION_BYTES, KVFormat
-from kvroofline.workload.model_params import ATTENTION, LATENT, ModelConfig
+from kvroofline.workload.model_params import ATTENTION, LATENT, LayerGroup, ModelConfig
 from kvroofline.workload.sparsity import QuestSparsity
 from kvroofline.workload.speculative import SpeculativeDecoding
 
@@ -50,8 +52,8 @@ class DataClassRecord:
     bytes_read: float
     bytes_written: float
     footprint_bytes: float
-    granularity_bytes: float | None = None  # access granularity: filled in Phase 3
-    lifetime_steps: float | None = None  # data lifetime: filled in Phase 3
+    granularity_bytes: float | None = None  # contiguous bytes per access (smallest over the class's layer groups)
+    lifetime_steps: float | None = None  # steps an entry must be held; inf for the deployment, None if unknown
 
 
 @dataclass(frozen=True)
@@ -106,6 +108,73 @@ class DecodeStep:
         return self.flops / self.hbm_bytes
 
 
+def stored_bytes_per_elem(kv_format: KVFormat) -> float:
+    """Bytes per cached element once stored: the format's bits, or its effective bits (with group metadata) for a
+    quantized format. The full-precision residual window of KIVI-style formats is not counted: it holds at most
+    `residual_tokens` tokens of a long context."""
+    return kv_format.effective_bits / 8 if kv_format.is_quantized else kv_format.bits / 8
+
+
+def kv_row_bytes(group: LayerGroup, kv_format: KVFormat) -> float:
+    """Bytes of one cached token of one layer and KV head: 2 D_h s for attention (keys and values), (d_c + d_r) s
+    for the latent."""
+    per_head = 2 * group.head_dim if group.kind == ATTENTION else group.kv_elems_per_layer
+    return per_head * stored_bytes_per_elem(kv_format)
+
+
+def class_granularity(
+    model: ModelConfig,
+    group: LayerGroup | None,
+    name: str,
+    kv_format: KVFormat,
+    bytes_per_weight: float,
+    page_tokens: int | None,
+    sparsity: QuestSparsity | None,
+) -> float:
+    """Contiguous bytes per access of class `name` (Phase 3 plan, Section 2.2).
+
+    - KV and latent: one row (`kv_row_bytes`), or a page of P rows under paged KV (`page_tokens`); a global group
+      read sparsely by Quest reads Quest's pages, whatever `page_tokens` is.
+    - Recurrent state: the whole state of one request and layer.
+    - Dense and shared weights: a d_model x d_model matrix, the size of the attention output projection.
+    - Routed experts: one matrix of one expert in one layer, expert_params / (3 n_layers) parameters (gate, up and
+      down projections; dividing by every layer gives a lower bound for models whose first layers are dense).
+
+    Weight matrices are megabytes, far above any page size, so their exact size does not change the
+    Little's-law check of Phase 3; it is given for completeness.
+    """
+    if name == WEIGHTS:
+        return model.d_model**2 * bytes_per_weight
+    if name in (EXPERTS_ACTIVE, EXPERTS_INACTIVE):
+        return model.moe.expert_params * bytes_per_weight / (3 * model.n_layers)
+    if name == RECURRENT_STATE:
+        return group.state_elems * group.state_bytes_per_elem
+    pages = sparsity.page_size if sparsity is not None and group.is_global else page_tokens
+    return kv_row_bytes(group, kv_format) * (1 if pages is None else pages)
+
+
+def class_lifetime_steps(
+    group: LayerGroup | None, name: str, output_tokens: int | None, tokens_per_request: float
+) -> float | None:
+    """Steps an entry of class `name` must be held (Phase 3 plan, Section 2.2), the longest over its entries.
+
+    - Weights and experts: the deployment (inf).
+    - Global KV and latent: the KV of the prompt is held for the whole decode of the request, output_tokens / tau
+      steps (tau tokens accepted per request per step); None when the output length is not given.
+    - Windowed KV: until it leaves the window, min(C_w, output_tokens) / tau steps (C_w / tau without an output
+      length).
+    - Recurrent state: one step (it is overwritten every step).
+    """
+    if name in (WEIGHTS, EXPERTS_ACTIVE, EXPERTS_INACTIVE):
+        return math.inf
+    if name == RECURRENT_STATE:
+        return 1.0
+    if name == KV_WINDOW:
+        tokens = group.window if output_tokens is None else min(group.window, output_tokens)
+        return tokens / tokens_per_request
+    return None if output_tokens is None else output_tokens / tokens_per_request
+
+
 def decode_step(
     model: ModelConfig,
     context: int,
@@ -114,6 +183,8 @@ def decode_step(
     sparsity: QuestSparsity | None = None,
     bytes_per_weight: float = 2.0,
     speculative: SpeculativeDecoding | None = None,
+    output_tokens: int | None = None,
+    page_tokens: int | None = None,
 ) -> DecodeStep:
     """FLOPs and bytes for one decode step of `batch` requests at `context` tokens each.
 
@@ -128,11 +199,20 @@ def decode_step(
     For a uniform model without speculative decoding every term is computed with the same
     operations, in the same order, as before layer groups were introduced, so its results
     are unchanged.
+
+    `output_tokens` (the output length of each request) and `page_tokens` (the page of paged KV) only set the data
+    lifetime and access granularity of the per-class record (`class_lifetime_steps`, `class_granularity`); no other
+    output depends on them.
     """
+    if output_tokens is not None and output_tokens <= 0:
+        raise ValueError("output_tokens must be positive")
+    if page_tokens is not None and page_tokens <= 0:
+        raise ValueError("page_tokens must be positive")
     footprint = traffic = quantized_elems_read = flops_attn = 0.0
     state_footprint = state_traffic = flops_state = 0.0
     read_fractions = []
     classes: dict[str, list[float]] = {}  # name -> [bytes read, bytes written, footprint]
+    groups: dict[str, list[LayerGroup]] = {}  # name -> the layer groups of the class
 
     def record(name: str, read: float, written: float, stored: float) -> None:
         totals = classes.setdefault(name, [0.0, 0.0, 0.0])
@@ -147,6 +227,7 @@ def decode_step(
             state_traffic += 2 * state  # read and written once per step
             flops_state += batch * g.n_layers * g.state_flops_per_token
             record(RECURRENT_STATE, state, state, state)
+            groups.setdefault(RECURRENT_STATE, []).append(g)
             continue
         c = g.cached_tokens(context)
         rho = 1.0 if sparsity is None or not g.is_global else sparsity.read_fraction(g.n_layers, c)
@@ -155,6 +236,7 @@ def decode_step(
         footprint += group_footprint
         traffic += rho * group_footprint
         kv_class = KV_LATENT if g.kind == LATENT else KV_GLOBAL if g.window is None else KV_WINDOW
+        groups.setdefault(kv_class, []).append(g)
         record(kv_class, rho * group_footprint, batch * g.kv_elems_per_token * kv_format.bytes_written_per_elem(c), group_footprint)
         quantized_elems_read += rho * batch * g.kv_elems_per_token * kv_format.quantized_tokens(c)
         # Sparse attention scores only the tokens it reads, so this term scales with rho.
@@ -197,7 +279,17 @@ def decode_step(
         record(WEIGHTS, shared + draft_read, 0.0, shared + draft_stored)
         record(EXPERTS_ACTIVE, model.moe.expert_params * active * bytes_per_weight, 0.0, model.moe.expert_params * active * bytes_per_weight)
         record(EXPERTS_INACTIVE, 0.0, 0.0, model.moe.expert_params * (model.moe.n_experts - active) * bytes_per_weight)
-    data_classes = tuple(DataClassRecord(n, *classes[n]) for n in DATA_CLASSES if n in classes)
+    tau = 1.0 if speculative is None else speculative.tokens_per_step  # tokens accepted per request per step
+
+    def describe(name: str) -> tuple[float, float | None]:
+        members = groups.get(name, [None])
+        granularity = min(
+            class_granularity(model, g, name, kv_format, bytes_per_weight, page_tokens, sparsity) for g in members
+        )
+        lifetimes = [class_lifetime_steps(g, name, output_tokens, tau) for g in members]
+        return granularity, None if None in lifetimes else max(lifetimes)
+
+    data_classes = tuple(DataClassRecord(n, *classes[n], *describe(n)) for n in DATA_CLASSES if n in classes)
     return DecodeStep(
         model=model.name,
         kv_format=kv_format.name,
