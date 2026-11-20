@@ -22,7 +22,7 @@ from dataclasses import replace
 from itertools import product
 from pathlib import Path
 
-from kvroofline.evidence.compression_range import published_range_label
+from kvroofline.evidence.compression_range import published_range_label_for_model
 from kvroofline.workload.analytical_decode import decode_step
 from kvroofline.memory.hardware import BASELINE, HardwareConfig
 from kvroofline.memory.hierarchical_roofline import evaluate
@@ -80,8 +80,8 @@ def sweep_workload(
     for kv_format in grid.kv_formats:
         for budget in grid.sparsity_budgets:
             sparsity = None if budget is None else QuestSparsity(token_budget=budget)
-            step = decode_step(model, context, batch, kv_format, sparsity)
-            published_range = published_range_label(kv_format, sparsity, context)
+            step = decode_step(model, context, batch, kv_format, sparsity, grid.bytes_per_weight, grid.speculative)
+            published_range = published_range_label_for_model(kv_format, sparsity, context, model.name)
             n_chips = grid.n_chips
             for sram_bw in grid.sram_bandwidths:
                 for sram_mib in grid.sram_mib:

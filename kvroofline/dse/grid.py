@@ -10,6 +10,7 @@ from dataclasses import dataclass, replace
 from kvroofline.cost.hbm import HBM_GENERATIONS, MAX_STACKS, HBMConfig, HBMGeneration, can_realize, hbm_config, hbm_configurations
 from kvroofline.workload.kv_formats import BF16, INT2_KIVI, INT4, INT8, KVFormat
 from kvroofline.workload.model_params import LLAMA3_8B, LLAMA3_70B, ModelConfig
+from kvroofline.workload.speculative import SpeculativeDecoding
 
 
 # Powers of two, because tensor parallelism splits the attention heads evenly across chips.
@@ -48,6 +49,11 @@ class SweepGrid:
     # evaluated on (a fixed system size, 1, 2, 4 or 8).
     peak_flops: tuple[float, ...] = (989e12,)
     n_chips: int = 1
+
+    # Workload settings held fixed in one sweep (Phase 2 plan, Section 7, item 3): bytes per weight (2 for BF16, 1 for
+    # FP8 weights) and speculative decoding (None: plain decoding). They are not sweep columns, so a sweep holds one setting.
+    bytes_per_weight: float = 2.0
+    speculative: SpeculativeDecoding | None = None
 
     def __post_init__(self):
         check_chip_count(self.n_chips)

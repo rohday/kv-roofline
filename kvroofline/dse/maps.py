@@ -334,7 +334,8 @@ class _Workload:
     def fits(self) -> bool:
         """Whether any KV format of the grid fits the workload in the HBM of the chip count."""
         hw = replace(BASELINE, n_chips=self.grid.n_chips)
-        return any(fits_in_hbm(decode_step(self.model, self.context, self.batch, f), hw) for f in self.grid.kv_formats)
+        g = self.grid
+        return any(fits_in_hbm(decode_step(self.model, self.context, self.batch, f, None, g.bytes_per_weight, g.speculative), hw) for f in g.kv_formats)
 
     def designs(self, generations: tuple[str, ...], stacks: int) -> list[dict]:
         key = (generations, stacks)
