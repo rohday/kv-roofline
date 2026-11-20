@@ -35,6 +35,18 @@ class KVFormat:
             return 0
         return max(0, context - self.residual_tokens)
 
+    def bytes_written_per_elem(self, context: int) -> float:
+        """Bytes written per cached element of the token a decode step appends.
+
+        An unquantized format writes the element once. A quantized format writes it to
+        the full-precision window, and once the context exceeds the window one older
+        token per step leaves the window and is written in the quantized format
+        (amortized: its effective bits, including group metadata).
+        """
+        if not self.is_quantized:
+            return self.bits / 8
+        return FULL_PRECISION_BYTES + (self.effective_bits / 8 if self.quantized_tokens(context) > 0 else 0.0)
+
     def footprint_bytes(self, kv_elems_per_token: int, context: int) -> float:
         """KV-cache bytes for one request at the given context length."""
         if not self.is_quantized:
