@@ -4,7 +4,7 @@
 
 Last updated: 2026-11-20
 
-This document states the problem, the framing of the analysis, the plan of work and the current status. The repository layout and conventions are described in [`README.md`](README.md); terms are defined in [`GLOSSARY.md`](GLOSSARY.md); detailed results are in [`results.md`](results.md); the plan of the phase in progress is in [`docs/phase1-plan.md`](docs/phase1-plan.md).
+This document states the problem, the framing of the analysis, the plan of work and the current status. The repository layout and conventions are described in [`README.md`](README.md); terms are defined in [`GLOSSARY.md`](GLOSSARY.md); detailed results are in [`results.md`](results.md); the plans of the completed phases are in [`docs/phase1-plan.md`](docs/phase1-plan.md) and [`docs/phase2-plan.md`](docs/phase2-plan.md).
 
 ## 1. Problem statement
 
@@ -122,7 +122,7 @@ The regime map then gives the best design and the binding limit for every worklo
 |---|---|---|
 | 0. Baseline model and sweep | Decode model, two-tier roofline, cost model, sweep, energy per token, accuracy range, attention model | Done |
 | 1. Governing ratios, ceilings and regime maps under constraints | Sweep extended to the physical HBM bandwidth limit and to multiple chips; closed-form ratios, boundaries, ceilings, bottleneck sequence and improvement per mm² and per W, checked against the sweep; regime maps under user-specified constraints | Done; Sections 4.6 to 4.8 of [`results.md`](results.md); plan in [`docs/phase1-plan.md`](docs/phase1-plan.md) |
-| 2. Model breadth | Model sizes from 1B to 405B; dense GQA, MHA, MLA, MoE, sliding-window and hybrid linear-attention models as points and moves on the map; FP8 weights and an FP8 KV format; speculative decoding | In progress; plan in [`docs/phase2-plan.md`](docs/phase2-plan.md), model configurations in [`docs/phase2-model-configs.md`](docs/phase2-model-configs.md); extends the problem statement |
+| 2. Model breadth | Model sizes from 1B to 405B; dense GQA, MHA, MLA, MoE, sliding-window and hybrid linear-attention models as points and moves on the map; FP8 weights and an FP8 KV format; speculative decoding | Done; Section 4.9 of [`results.md`](results.md); plan in [`docs/phase2-plan.md`](docs/phase2-plan.md), model configurations in [`docs/phase2-model-configs.md`](docs/phase2-model-configs.md); extends the problem statement |
 | 3. KV requirements and technology fit | Requirement specification; memory-technology layer with three tiers and the seven measures | Planned; extends the problem statement |
 | 4. Calibration | Measured decode efficiency, per-head attention statistics and KV bit-error tolerance on small models | Planned |
 | 5. Results and visualization | Regime recommendations (one memory configuration per regime); figures chosen per result | Planned |
@@ -159,6 +159,15 @@ All speed results assume ideal hardware efficiency (η = 1) and are model predic
   - The published accuracy range leaves 6 workloads without a design and is the binding limit of 15 more.
   - On two chips with HBM3 and HBM3E, 4 workloads that need compression to fit on one chip are won by higher HBM bandwidth, with 2.25× to 2.32× the throughput and 9% to 26% more energy per token, assuming ideal scaling, no cost for the second chip and BF16 needing no accuracy evidence.
   - Designs with less HBM bandwidth than the baseline compete only under a power cap or where the baseline's HBM is not allowed; under caps of 500, 300 and 200 W, 1, 1 and 6 workloads are won by one.
+- **Model breadth (Phase 2; Section 4.9 of `results.md`).** 20 models from 1B to 671B: dense GQA and MHA, sliding-window and local-global, MoE, MLA and hybrid linear attention.
+  - The Phase 1 conclusions hold for every model once ρ, φ and I are taken per layer group: ρ = (K + K_rec) / W_r(B), with the recurrent state as a constant term and the weights read depending on the batch for MoE. With the exact byte reduction, every memory-bound speedup of KV compression equals (1 + ρ) / (1 + ρ_kv / r + ρ_rec), and the switch point ρ\* predicts the winner in 1,676 of 1,677 contested map cells.
+  - Architecture moves a workload along ρ. At 32K and batch 16, ρ is 4.3 for Llama-3-8B, 20.4 for the MHA Llama-2-7B, 0.07 for the MLA DeepSeek-V3, 0.2 to 1.3 for MoE models, 0.6 for the all-windowed Mistral-7B, 0.9 to 5.5 for the local-global Gemma models (set by their share of global layers) and 0.1 to 0.3 for hybrids. MHA reaches the KV-traffic-bound regime and the capacity wall about 4 times earlier than GQA of the same size; MLA, large MoE, all-windowed and hybrid models stay weight-traffic-bound to long context, so KV compression wins mainly with HBM3 only.
+  - Capacity binds before traffic for the large MoE models from batch 16 (Qwen3-235B-A22B, DeepSeek-V3); an all-windowed model (Mistral-7B) never reaches the capacity wall on one chip.
+  - MLA is the only attention that becomes compute-bound at long context: DeepSeek-V3 at 12 TB/s (I_kv = 242 against R = 82) above 32K to 546K depending on batch.
+  - FP8 weights halve W, which halves C₁, doubles ρ, halves the chips needed (DeepSeek-V3 and Llama-3.1-405B on 4 chips) and adds KV-compression wins.
+  - Speculative decoding gains its accepted tokens per step τ while memory-bound and beats 12 TB/s HBM from an acceptance of 0.83 with 4 drafted tokens on dense models. On MoE models every verified position is routed, so more experts are read and it never beats 12 TB/s HBM at batch 1.
+  - Larger SRAM wins no workload of any model, ranking or sensitivity case; its ceiling rises to 1.56× only for a 1B model with FP8 weights.
+  - Published accuracy evidence exists for every architecture family, mostly measured on other members of the family; with each model's own evidence only, KV compression wins 64 instead of 244 published-range workloads.
 - **Attention concentration.**
   - A 1K-token sparse-read budget misses at most 1% of attention only if the power-law exponent α is at least 1.43 to 1.61.
   - α has not been measured; per-head attention statistics are measured in Phase 4.
@@ -183,6 +192,8 @@ All speed results assume ideal hardware efficiency (η = 1) and are model predic
 | Phase 3 error rate: ECC overhead modelled; KV error tolerance measured in Phase 4 | Tolerance has no analytical source |
 | Model breadth is analytical, calibrated by measured runs on two to three small models | Large models cannot be run locally |
 | "Retention" denotes memory retention time; the accuracy measure is called "score kept" | Avoids one term with two meanings |
+| Phase 2: accuracy evidence counts for the whole architecture family of the measured model, with evidence of each model only as a sensitivity case; BABILong admitted as a long-context benchmark for the Phase 2 evidence | Most architectures have published evidence on one or two members only; the sensitivity case shows how much the results depend on the transfer |
+| Phase 2: weights counted as W = p_w N (including the whole embedding table), BF16 by default with FP8 as a sensitivity case | Keeps every Phase 0 and 1 result unchanged; the overcount is 6.5% for Llama-3-8B and is stated as a caveat |
 
 ## 8. Open items
 
