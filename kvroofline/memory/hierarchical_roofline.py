@@ -3,7 +3,9 @@
 The SRAM-resident fraction alpha is computed from the KV footprint, not the
 traffic: sparsity changes how much of the cache is read, not how much of it
 fits on chip. KV accesses are assumed uniform over the cache, so a fraction
-alpha of KV reads is served from SRAM. Weights are always streamed from HBM.
+alpha of KV reads is served from SRAM. Weights and the state of recurrent layers
+are always streamed from HBM. The capacity check counts every stored weight (all
+experts of an MoE model), the KV cache and the recurrent state.
 An optional attention shape, or a mix of shapes averaged over heads, replaces
 the uniform assumption for steps that use Quest sparsity (see
 `kvroofline.workload.attention`).
@@ -39,7 +41,7 @@ class RooflineResult:
 
     @property
     def hbm_bytes(self) -> float:
-        return self.step.weight_bytes + self.hbm_kv_bytes
+        return self.step.weight_bytes + self.hbm_kv_bytes + self.step.state_traffic_bytes
 
     @property
     def arithmetic_intensity(self) -> float:
@@ -78,6 +80,8 @@ def _sparse_sram_share(step: DecodeStep, attention: AttentionShape | AttentionMi
     tokens per request. For a mix, the hit fraction is averaged over its heads
     outside the step's dense layers.
     """
+    if not step.uniform:
+        raise NotImplementedError(f"the sparse-read SRAM mode supports uniform dense models only; {step.model} has layer groups or experts")
     sp, context = step.sparsity, step.context
     layer_fraction = sp.layer_fraction(context)
     if layer_fraction >= 1.0:
@@ -93,9 +97,9 @@ def _sparse_sram_share(step: DecodeStep, attention: AttentionShape | AttentionMi
 
 
 def fits_in_hbm(step: DecodeStep, hw: HardwareConfig) -> bool:
-    """Weights and KV cache fit in the HBM of all `hw.n_chips` chips."""
+    """Weights (all experts of an MoE model), KV cache and recurrent state fit in the HBM of all `hw.n_chips` chips."""
     # The SRAM holds a copy of part of the cache, so HBM must still hold all of it.
-    return step.weight_bytes + step.kv_footprint_bytes <= hw.hbm_capacity * hw.n_chips
+    return step.weight_capacity_bytes + step.kv_footprint_bytes + step.state_footprint_bytes <= hw.hbm_capacity * hw.n_chips
 
 
 def chips_needed(step: DecodeStep, hw: HardwareConfig, max_chips: int) -> int | None:
@@ -129,7 +133,7 @@ def evaluate(
         hbm_kv_bytes=hbm_kv,
         t_compute=step.flops / (hw.peak_flops * n),
         t_sram=sram_kv / (hw.sram_bandwidth * n),
-        t_hbm=(step.weight_bytes + hbm_kv) / (hw.hbm_bandwidth * n),
+        t_hbm=(step.weight_bytes + hbm_kv + step.state_traffic_bytes) / (hw.hbm_bandwidth * n),
         efficiency=hw.efficiency,
         feasible=fits_in_hbm(step, hw),
     )

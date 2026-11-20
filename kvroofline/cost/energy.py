@@ -103,11 +103,12 @@ def step_energy(
     return EnergyBreakdown(
         batch=step.batch,
         step_time=t,
-        compute=(step.flops_dense + step.flops_attn) * params.op_pj * PJ,
+        compute=(step.flops_dense + step.flops_attn + step.flops_state) * params.op_pj * PJ,
         dequant=step.ops_dequant * params.deq_op_pj * PJ,
         sram_read=8 * result.sram_kv_bytes * sram_read_pj_per_bit(hw.sram_capacity, params) * PJ,
         hbm_read_weights=step.weight_bytes * hbm_j_per_byte,
-        hbm_read_kv=result.hbm_kv_bytes * hbm_j_per_byte,
+        # Recurrent state is per-request data like the KV cache; its reads and writes are charged at the HBM read energy.
+        hbm_read_kv=(result.hbm_kv_bytes + step.state_traffic_bytes) * hbm_j_per_byte,
         # Leakage covers the KV-available SRAM only; the reserved share is the same in every design.
         sram_leakage=(
             params.sram_leak_w_per_gib * hw.sram_capacity * hw.n_chips / GiB * t if params.include_sram_leakage else 0.0

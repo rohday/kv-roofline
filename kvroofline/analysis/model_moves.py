@@ -23,6 +23,7 @@ from kvroofline.workload.model_params import ModelConfig
 
 def gqa_kv_bytes_per_token(model: ModelConfig, n_kv_heads: int) -> float:
     """Grouped-query attention: b is proportional to the number of KV heads at fixed query heads."""
+    model.require_uniform("gqa_kv_bytes_per_token")
     return 2 * model.n_layers * n_kv_heads * model.head_dim * FULL_PRECISION_BYTES
 
 
