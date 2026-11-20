@@ -19,7 +19,7 @@ The uniform case is the single group built from the model's own head fields, so
 the models of Phases 0 and 1 are unchanged.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 ATTENTION, LATENT, RECURRENT = "attention", "latent", "recurrent"
 LAYER_KINDS = (ATTENTION, LATENT, RECURRENT)
@@ -103,14 +103,40 @@ class MoESpec:
     n_experts: int
     top_k: int
     expert_params: float
+    # Zipf exponent of expert popularity (Phase 2 plan, Section 4, item 8): expert i (1-based) is chosen with a
+    # probability proportional to i^-s. 0 is uniform routing (the default); s > 0 is the skewed sensitivity case.
+    routing_skew: float = 0.0
 
     def __post_init__(self):
         if not 0 < self.top_k <= self.n_experts:
             raise ValueError("top_k must be between 1 and n_experts")
+        if self.routing_skew < 0:
+            raise ValueError("routing_skew must be non-negative")
+
+    def selection_probabilities(self) -> list[float]:
+        """Probability that one token selects each expert, summing to k: q_i = min(1, c p_i) with p_i proportional
+        to i^-s and c set so that the q_i sum to k (an expert cannot be chosen twice by one token)."""
+        E, k = self.n_experts, self.top_k
+        if self.routing_skew == 0:
+            return [k / E] * E
+        weights = [(i + 1) ** -self.routing_skew for i in range(E)]
+        capped, q = 0, [0.0] * E  # the most popular experts saturate at 1 first
+        while True:
+            rest = sum(weights[capped:])
+            c = (k - capped) / rest
+            if capped == E or weights[capped] * c <= 1:
+                break
+            capped += 1
+        for i in range(E):
+            q[i] = 1.0 if i < capped else weights[i] * c
+        return q
 
     def active_experts(self, batch: int) -> float:
-        """Expected distinct experts read per layer by `batch` tokens under independent uniform routing: E (1 - (1 - k/E)^B)."""
-        return self.n_experts * (1 - (1 - self.top_k / self.n_experts) ** batch)
+        """Expected distinct experts read per layer by `batch` tokens under independent routing:
+        sum_i 1 - (1 - q_i)^B, which is E (1 - (1 - k/E)^B) for uniform routing."""
+        if self.routing_skew == 0:
+            return self.n_experts * (1 - (1 - self.top_k / self.n_experts) ** batch)
+        return sum(1 - (1 - q) ** batch for q in self.selection_probabilities())
 
 
 @dataclass(frozen=True)
@@ -200,6 +226,14 @@ class ModelConfig:
         if self.moe is None:
             return self.weight_bytes(bytes_per_weight)
         return (self.shared_params + self.moe.expert_params * self.moe.active_experts(batch)) * bytes_per_weight
+
+
+def with_routing_skew(model: "ModelConfig", skew: float) -> "ModelConfig":
+    """The same model with Zipf-skewed expert routing (exponent `skew`); a model without experts is returned unchanged.
+    The name is kept, so the evidence family and the configuration stay those of the model."""
+    if model.moe is None:
+        return model
+    return replace(model, moe=replace(model.moe, routing_skew=skew))
 
 
 LLAMA3_8B = ModelConfig(

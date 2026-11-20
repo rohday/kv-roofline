@@ -42,6 +42,8 @@ python -m kvroofline.dse.phase2 --bytes-per-weight 1 --out results/phase2_fp8   
 python -m kvroofline.dse.phase2 --speculative 3 0.8 --out results/phase2_spec      # speculative decoding: 3 drafted tokens, acceptance 0.8
 python -m kvroofline.dse.phase2 --direct-evidence --out results/phase2_direct      # accuracy evidence measured on each model itself only, not on its family (sensitivity case)
 python -m kvroofline.dse.phase2 --help
+python -m kvroofline.dse.phase2_sensitivity      # sensitivity cases (FP8 weights, speculative decoding n 1-4 x a 0.6-0.9, MoE routing skew, all rankings; about 15 minutes); writes results/phase2_sensitivity/summary.csv
+python -m kvroofline.analysis.phase2             # closed-form tables of every model (configuration, C1/C2/C3 and compute boundary, SRAM ceiling, speculative decoding); writes results/phase2_tables/
 ```
 
 The accuracy evidence of every model family (sources, settings, rows checked and rows not used) is in `kvroofline/evidence/compression_range.py`.
@@ -88,7 +90,7 @@ bash scripts/regression/compare.sh ../snapshots/before ../snapshots/after   # li
 │   └── regression/              Snapshot every output and compare two snapshots
 ├── kvroofline/                  Python package
 │   ├── workload/                Workload side: what one decode step needs
-│   │   ├── model_params.py        Model configuration: layer groups (attention with optional window, latent, recurrent), mixture of experts; Llama-3-8B, Llama-3-70B
+│   │   ├── model_params.py        Model configuration: layer groups (attention with optional window, latent, recurrent), mixture of experts with optional routing skew; Llama-3-8B, Llama-3-70B
 │   │   ├── hf_config.py           Model configuration from a Hugging Face config.json
 │   │   ├── model_zoo.py           The Phase 2 models, built from data/model_configs/
 │   │   ├── kv_formats.py          KV formats: BF16, FP8, INT8, INT4, 2-bit KIVI
@@ -110,7 +112,8 @@ bash scripts/regression/compare.sh ../snapshots/before ../snapshots/after   # li
 │   │   ├── design.py              A design and its metrics from the closed forms
 │   │   ├── model_moves.py         Relations for GQA, MLA, MoE, sliding window, speculative decoding
 │   │   ├── general.py             Governing ratios and regime boundaries for any model (Phase 2)
-│   │   └── general_ceilings.py    Speedups, ceilings and switch points of each intervention for any model (Phase 2)
+│   │   ├── general_ceilings.py    Speedups, ceilings and switch points of each intervention for any model (Phase 2)
+│   │   └── phase2.py              Closed-form tables of every Phase 2 model
 │   ├── cost/                    Cost model
 │   │   ├── params.py              Area and energy parameters with sources and ranges
 │   │   ├── hbm.py                 HBM generations, stack counts and configurations; the configuration for a bandwidth under allowed generations and a stack limit
@@ -127,7 +130,8 @@ bash scripts/regression/compare.sh ../snapshots/before ../snapshots/after   # li
 │       ├── sensitivity.py         One-at-a-time cost-parameter sensitivity
 │       ├── attention_report.py    Attention-model threshold tables
 │       ├── verify_analysis.py     Checks the closed forms of analysis/ against the model and the sweep
-│       └── phase2.py              Regime maps of every Phase 2 model and the cross-model summary
+│       ├── phase2.py              Regime maps of every Phase 2 model and the cross-model summary
+│       └── phase2_sensitivity.py  Sensitivity runs of the Phase 2 maps (FP8 weights, speculative decoding, MoE routing skew, rankings)
 ├── tests/                       One test module per package area
 ├── LitSurvey/                   Key papers referenced by the literature review
 └── submission-1-lit-survey/     First course submission (literature review)

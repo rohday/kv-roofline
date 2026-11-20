@@ -67,15 +67,20 @@ def switch_point(k: float, byte_reduction: float, rho_rec: float = 0.0) -> float
 
 
 def speculative_speedup(plain: GeneralRatios, speculative: GeneralRatios) -> float:
-    """Throughput of speculative decoding over plain decoding of the same workload: tau max(I_0, R) / max(I_1, R).
+    """Throughput of speculative decoding over plain decoding of the same workload:
+    tau H_0 max(I_0, R) / (H_1 max(I_1, R)), with H the bytes read per step (W_r + K + K_rec).
 
-    Exact at the flat roofline: speculation verifies more positions at the same bytes, so only the
-    FLOPs, hence I, and the tokens per step change.
+    Exact at the flat roofline. For a dense model speculation verifies more positions at the same bytes
+    (H_1 = H_0), so the speedup is tau max(I_0, R) / max(I_1, R). For a mixture of experts every verified
+    position is routed, so more distinct experts are read (H_1 > H_0) and the memory-bound speedup is
+    tau H_0 / H_1 < tau.
     """
     if speculative.ridge_point != plain.ridge_point:
         raise ValueError("compare on the same hardware")
     ridge = plain.ridge_point
-    return speculative.tokens_per_request * max(plain.intensity, ridge) / max(speculative.intensity, ridge)
+    h0 = plain.weight_read + plain.kv_traffic + plain.state_traffic
+    h1 = speculative.weight_read + speculative.kv_traffic + speculative.state_traffic
+    return speculative.tokens_per_request * h0 * max(plain.intensity, ridge) / (h1 * max(speculative.intensity, ridge))
 
 
 def sram_gain_ceiling(r: GeneralRatios, sram_bytes: float, baseline_sram_bytes: float, q: float) -> float:

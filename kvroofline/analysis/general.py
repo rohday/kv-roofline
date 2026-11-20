@@ -141,7 +141,8 @@ def general_ratios(
         flop_kv += traffic * (positions * _attention_flops_per_kv_byte(g, s) + dequant_intensity(kv_format, c, s))
     draft_params = 0.0 if speculative is None else speculative.draft_params
     n_draft = 0 if speculative is None else speculative.n_draft
-    weight_read = model.weight_bytes_read(batch, bytes_per_weight) + n_draft * draft_params * bytes_per_weight
+    # every verified position is routed through the experts (MoE only)
+    weight_read = model.weight_bytes_read(batch * positions, bytes_per_weight) + n_draft * draft_params * bytes_per_weight
     weight_stored = model.weight_bytes(bytes_per_weight) + draft_params * bytes_per_weight
     dense_flops = positions * 2 * batch * model.n_params_active + 2 * batch * n_draft * draft_params
     kv_state_bytes = kv_traffic + 2 * state
