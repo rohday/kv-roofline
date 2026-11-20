@@ -165,6 +165,8 @@ The published-range labels (`kvroofline/evidence/`) cover the llama-like and qwe
 
 A model type without evidence keeps the label "no evidence". Each evidence point records its source, model, benchmark and context bucket, as the existing points do, and is checked against the source paper.
 
+**Status (2026-11-20).** Done in `kvroofline/evidence/compression_range.py`: families `mla`, `moe`, `local-global` and `hybrid` (a family is an architecture class, and evidence on one member stands for the others), FP8 points for the llama-like, qwen-like and hybrid families, and BABILong admitted as a long-context benchmark for the Phase 2 points (Section 10). The direct-evidence sensitivity case counts only evidence measured on each model itself. No published long-context score pair was found for DeepSeek's own sparse attention, for any compression on Jamba or Qwen3-Next itself, or for quantization on Gemma; those cases rely on the class evidence or stay "no evidence". Phi-3-mini-128K has no family.
+
 ## 7. Sweep and maps
 
 1. **Model registry.** The sweep, the maps and the analysis accept any model of the registry. The default grid keeps the two existing models, so existing outputs are unchanged.
@@ -215,6 +217,8 @@ A model type without evidence keeps the label "no evidence". Each evidence point
 | Speculative decoding | n of 1 to 4 drafted tokens, acceptance a of 0.6 to 0.9; self-drafting only, no separate draft model (Section 4, item 7) |
 | MoE routing | Uniform independent routing by default; a skewed (Zipf-like) routing as the sensitivity case (Section 4, item 8) |
 | Recurrent state precision | BF16 by default, consistent with the weights and the KV cache; FP32 as a sensitivity case (Section 4, item 3). Revised 2026-11-20 from "released precision", which is not stated by the model releases and is BF16 by default in common serving implementations |
+| Long-context benchmarks for new evidence | The Phase 1 list (LongBench, needle and passkey retrieval, RULER, InfiniteBench, SCBench) plus BABILong at a stated length, for the Phase 2 points only; the Phase 1 points are not re-derived (decided 2026-11-20) |
+| Evidence transfer | Evidence on one model counts for every model of its family (an architecture class), as llama-like evidence on 7-8B models does for Llama-3-70B in Phase 1. Sensitivity case: only evidence measured on the model itself (`python -m kvroofline.dse.phase2 --direct-evidence`; decided 2026-11-20) |
 
 ## 11. Open questions
 

@@ -40,8 +40,11 @@ python -m kvroofline.dse.phase2                          # regime maps of every 
 python -m kvroofline.dse.phase2 --models Llama-3.2-1B DeepSeek-V3 --ranking all   # selected models, all three rankings
 python -m kvroofline.dse.phase2 --bytes-per-weight 1 --out results/phase2_fp8      # FP8 weights (sensitivity case)
 python -m kvroofline.dse.phase2 --speculative 3 0.8 --out results/phase2_spec      # speculative decoding: 3 drafted tokens, acceptance 0.8
+python -m kvroofline.dse.phase2 --direct-evidence --out results/phase2_direct      # accuracy evidence measured on each model itself only, not on its family (sensitivity case)
 python -m kvroofline.dse.phase2 --help
 ```
+
+The accuracy evidence of every model family (sources, settings, rows checked and rows not used) is in `kvroofline/evidence/compression_range.py`.
 
 In Python, `kvroofline.workload.model_zoo.ZOO["DeepSeek-V3"]` returns a model, `kvroofline.analysis.general` gives its governing ratios and regime boundaries, and `kvroofline.analysis.general_ceilings` the speedups, ceilings and switch points of each intervention.
 

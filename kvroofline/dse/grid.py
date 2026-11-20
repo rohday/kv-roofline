@@ -54,6 +54,9 @@ class SweepGrid:
     # FP8 weights) and speculative decoding (None: plain decoding). They are not sweep columns, so a sweep holds one setting.
     bytes_per_weight: float = 2.0
     speculative: SpeculativeDecoding | None = None
+    # Accuracy evidence: True counts all evidence of the model's family (default); False only evidence measured on the
+    # model itself (sensitivity case; `published_range_label_for_model`).
+    evidence_transfer: bool = True
 
     def __post_init__(self):
         check_chip_count(self.n_chips)
