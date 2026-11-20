@@ -4,7 +4,7 @@
 
 Last updated: 2026-11-20
 
-This document states the problem, the framing of the analysis, the plan of work and the current status. The repository layout and conventions are described in [`README.md`](README.md); terms are defined in [`GLOSSARY.md`](GLOSSARY.md); detailed results are in [`results.md`](results.md); the plans of the completed phases are in [`docs/phase1-plan.md`](docs/phase1-plan.md) and [`docs/phase2-plan.md`](docs/phase2-plan.md).
+This document states the problem, the framing of the analysis, the plan of work and the current status. The repository layout and conventions are described in [`README.md`](README.md); terms are defined in [`GLOSSARY.md`](GLOSSARY.md); detailed results are in [`results.md`](results.md); the plans of the completed phases are in [`docs/phase1-plan.md`](docs/phase1-plan.md) and [`docs/phase2-plan.md`](docs/phase2-plan.md), and the plan of the phase in progress in [`docs/phase3-plan.md`](docs/phase3-plan.md).
 
 ## 1. Problem statement
 
@@ -123,8 +123,8 @@ The regime map then gives the best design and the binding limit for every worklo
 | 0. Baseline model and sweep | Decode model, two-tier roofline, cost model, sweep, energy per token, accuracy range, attention model | Done |
 | 1. Governing ratios, ceilings and regime maps under constraints | Sweep extended to the physical HBM bandwidth limit and to multiple chips; closed-form ratios, boundaries, ceilings, bottleneck sequence and improvement per mm² and per W, checked against the sweep; regime maps under user-specified constraints | Done; Sections 4.6 to 4.8 of [`results.md`](results.md); plan in [`docs/phase1-plan.md`](docs/phase1-plan.md) |
 | 2. Model breadth | Model sizes from 1B to 405B; dense GQA, MHA, MLA, MoE, sliding-window and hybrid linear-attention models as points and moves on the map; FP8 weights and an FP8 KV format; speculative decoding | Done; Section 4.9 of [`results.md`](results.md); plan in [`docs/phase2-plan.md`](docs/phase2-plan.md), model configurations in [`docs/phase2-model-configs.md`](docs/phase2-model-configs.md); extends the problem statement |
-| 3. KV requirements and technology fit | Requirement specification; memory-technology layer with three tiers and the seven measures | Planned; extends the problem statement |
-| 4. Calibration | Measured decode efficiency, per-head attention statistics and KV bit-error tolerance on small models | Planned |
+| 3. KV requirements and technology fit | Requirement specification; memory-technology layer with three tiers and the seven measures | In progress; plan in [`docs/phase3-plan.md`](docs/phase3-plan.md); extends the problem statement |
+| 4. Calibration | Measured decode efficiency, per-head attention statistics, the step-to-step overlap of the pages a Quest read selects, and KV bit-error tolerance on small models; then the placement of Quest-selected pages on chip, evaluated with the three-tier model of Phase 3 | Planned |
 | 5. Results and visualization | Regime recommendations (one memory configuration per regime); figures chosen per result | Planned |
 
 Phase 2 adds points to the map that Phase 1 defines. Each decode step reports, for every data class, the quantities that Phase 3 needs:
@@ -198,9 +198,4 @@ All speed results assume ideal hardware efficiency (η = 1) and are model predic
 ## 8. Open items
 
 - Measurements (per-head attention fits, efficiency calibration) wait for access to the GPU host.
-- **Phase 3 open questions:**
-  - whether high-bandwidth flash, ReRAM and PCM enter the capacity tier;
-  - the lifetime target (5 years assumed);
-  - the distribution of output lengths;
-  - node scaling of simulator values;
-  - MoE routing statistics.
+- The Phase 3 open questions (capacity-tier technologies, lifetime target, output lengths, node scaling, MoE routing statistics) were decided in [`docs/phase3-plan.md`](docs/phase3-plan.md), Section 10: high-bandwidth flash enters the capacity tier, ReRAM and PCM are checked against the requirements only; 5 years with 3 and 7 as sensitivity; output lengths of 256 to 16K tokens checked against the Azure traces; values kept at their published node; the routing of Phase 2.
