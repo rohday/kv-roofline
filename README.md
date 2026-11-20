@@ -125,6 +125,7 @@ bash scripts/regression/compare.sh ../snapshots/before ../snapshots/after   # li
 │   │   ├── technologies.py        Phase 3 memory technologies: values with ranges and sources on the seven measures
 │   │   ├── technology_report.py   Renders docs/phase3-technologies.md from technologies.py
 │   │   ├── requirements.py        Phase 3 requirements of each data class at a speed target; endurance and retention fit
+│   │   ├── three_tier.py          Phase 3 three-tier roofline: tiers from technologies, placements, Little's-law bandwidth, ECC, energy
 │   │   └── requirements_report.py Renders docs/phase3-requirements.md
 │   ├── analysis/                Closed-form analysis of the model
 │   │   ├── ratios.py              Traffic and capacity ratio, step intensity, ridge point

@@ -180,7 +180,12 @@ A technology fits a class if its endurance is at least N_w (Section 2.2) and its
 
 ## 11. Open questions
 
-None at present. Questions found during implementation are added here.
+Questions found during implementation are added here.
+
+1. **Capacity-tier condition and the step-time convention** (found in step 3). The condition of Section 5.3, BW₂ ≥ BW₁ · K₂ / (W_r + K₁ + 2S), is the condition for tier 2 to add no time when the tiers run concurrently (the overlapped bound). Under the serialized convention of Section 10, moving K₂ bytes from tier 1 to tier 2 changes the step time by K₂ (1/BW₂ − 1/BW₁), so offloading is free only if BW₂ ≥ BW₁, which no capacity-tier technology reaches. Resolution:
+   - The serialized bound stays the main convention, so the results of Phases 0 to 2 are unchanged.
+   - A **prefetch bound** is reported beside it: t = max(t_compute, t₀ + t₁, t₂). Tiers 0 and 1 stay serialized (they share the chip's load path); tier 2 runs concurrently, since it sits behind its own link and copy engines, as in offload systems that prefetch over that link (ShadowKV, InfiniGen, expert prefetch). It holds when what to fetch is known a step or layer ahead: expert routing, or layer-ahead or speculative page selection for sparse KV. Section 5.3's condition is the condition for tier 2 to add no time under this bound. The fully overlapped bound is also kept.
+   - Under the serialized bound the capacity-tier requirement is a **slowdown budget**: offloading K₂ bytes keeps the slowdown below ε if K₂ (1/BW₂ − 1/BW₁) ≤ ε t, which gives the BW₂ needed for each ε. Step 5 derives both forms; the results state which bound a conclusion depends on.
 
 ## 12. Outside the scope of Phase 3
 
