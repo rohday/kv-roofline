@@ -141,24 +141,41 @@ def test_speculative_speedup_is_exact(name):
         fast = general_ratios(m, context, batch, hw=NO_SRAM, speculative=spec)
         measured = throughput(m, context, batch, NO_SRAM, speculative=spec) / throughput(m, context, batch, NO_SRAM)
         assert speculative_speedup(plain, fast) == pytest.approx(measured, rel=1e-12)
-        if not fast.compute_bound:
-            assert measured == pytest.approx(spec.tokens_per_step, rel=1e-12)  # memory-bound: the accepted tokens
-        else:
+        h0, h1 = (r.weight_read + r.kv_traffic + r.state_traffic for r in (plain, fast))
+        assert h1 >= h0 if m.moe is not None else h1 == h0  # MoE: every verified position is routed (more experts, until all are read)
+        if not fast.compute_bound and not plain.compute_bound:
+            assert measured == pytest.approx(spec.tokens_per_step * h0 / h1, rel=1e-12)  # memory-bound
+        if h1 > h0 or fast.compute_bound:
             assert measured < spec.tokens_per_step
 
 
 def test_speculation_gains_less_where_attention_is_near_the_ridge():
-    """At 12 TB/s (R = 82) verifying 4 positions pushes DeepSeek-V3 past the ridge (I_kv = 241.8), but not Llama-3-8B (I_kv = 4)."""
+    """At 12 TB/s (R = 82) verifying 4 positions pushes DeepSeek-V3 at B = 16 past the ridge (I_kv = 241.8), but not
+    Llama-3-8B (I_kv = 4). DeepSeek-V3 also reads more experts (4 B tokens routed), so it gains far less than tau."""
     spec = SpeculativeDecoding(3, 0.8)
     hbm12 = replace(NO_SRAM, hbm_bandwidth=12e12)
-    v3_plain = general_ratios(ZOO["DeepSeek-V3"], 131072, 1, hw=hbm12)
-    v3_spec = general_ratios(ZOO["DeepSeek-V3"], 131072, 1, hw=hbm12, speculative=spec)
-    llama = speculative_speedup(general_ratios(LLAMA3_8B, 131072, 1, hw=hbm12), general_ratios(LLAMA3_8B, 131072, 1, hw=hbm12, speculative=spec))
+    v3_plain = general_ratios(ZOO["DeepSeek-V3"], 131072, 16, hw=hbm12)
+    v3_spec = general_ratios(ZOO["DeepSeek-V3"], 131072, 16, hw=hbm12, speculative=spec)
+    llama = speculative_speedup(general_ratios(LLAMA3_8B, 131072, 16, hw=hbm12), general_ratios(LLAMA3_8B, 131072, 16, hw=hbm12, speculative=spec))
     assert llama == pytest.approx(spec.tokens_per_step)
     assert not v3_plain.compute_bound and v3_spec.compute_bound
+    assert v3_spec.weight_read / v3_plain.weight_read == pytest.approx(ZOO["DeepSeek-V3"].weight_bytes_read(64) / ZOO["DeepSeek-V3"].weight_bytes_read(16))
+    h0, h1 = (r.weight_read + r.kv_traffic + r.state_traffic for r in (v3_plain, v3_spec))
     v3 = speculative_speedup(v3_plain, v3_spec)
-    assert v3 == pytest.approx(spec.tokens_per_step * v3_spec.ridge_point / v3_spec.intensity)
-    assert 1 < v3 < 0.8 * spec.tokens_per_step
+    assert v3 == pytest.approx(spec.tokens_per_step * h0 * v3_plain.ridge_point / (h1 * v3_spec.intensity))
+    assert 1 < v3 < 0.5 * spec.tokens_per_step
+
+
+def test_speculation_on_moe_reads_the_experts_of_every_verified_position():
+    """DeepSeek-V3 at B = 1: 4 routed tokens read about 31 of 256 experts per layer instead of 8, so the memory-bound
+    speedup is tau W_0 / W_1, well below tau; a dense model gains tau."""
+    spec = SpeculativeDecoding(3, 0.8)
+    m = ZOO["DeepSeek-V3"]
+    plain, fast = general_ratios(m, 32768, 1, hw=NO_SRAM), general_ratios(m, 32768, 1, hw=NO_SRAM, speculative=spec)
+    assert fast.weight_read == pytest.approx(m.weight_bytes_read(4))
+    assert m.moe.active_experts(4) == pytest.approx(256 * (1 - (1 - 8 / 256) ** 4))
+    assert not fast.compute_bound
+    assert speculative_speedup(plain, fast) < 0.5 * spec.tokens_per_step
 
 
 # --- SRAM ceiling by model size ---------------------------------------------------------------------------------------

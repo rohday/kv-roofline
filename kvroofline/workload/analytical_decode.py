@@ -121,7 +121,9 @@ def decode_step(
     change; peak compute is a hardware input). With `speculative`, the step verifies n_draft + 1
     positions per request: dense, attention and recurrent FLOPs scale by n_draft + 1, weights,
     KV cache and recurrent state are read once, the KV of the expected accepted tokens is
-    written, and the drafter's weights are read once per drafted token.
+    written, and the drafter's weights are read once per drafted token. For a mixture of experts
+    every verified position is routed, so the distinct experts read are those of B (n_draft + 1)
+    tokens.
 
     For a uniform model without speculative decoding every term is computed with the same
     operations, in the same order, as before layer groups were introduced, so its results
@@ -164,7 +166,9 @@ def decode_step(
         kv_read_fraction = read_fractions[0]
     else:
         kv_read_fraction = traffic / footprint if footprint else 1.0
-    weight_read = model.weight_bytes_read(batch, bytes_per_weight)
+    # Tokens routed through the experts: every verified position of every request (only MoE reads depend on it).
+    routed = batch * (1 if speculative is None else speculative.verified_positions)
+    weight_read = model.weight_bytes_read(routed, bytes_per_weight)
     weight_stored = model.weight_bytes(bytes_per_weight)
     flops_dense = 2 * batch * model.n_params_active
     tokens = None
@@ -185,7 +189,7 @@ def decode_step(
         record(WEIGHTS, weight_read, 0.0, weight_stored)
     else:
         shared = model.shared_params * bytes_per_weight
-        active = model.moe.active_experts(batch)
+        active = model.moe.active_experts(routed)
         draft_read = draft_stored = 0.0
         if speculative is not None:
             draft_stored = speculative.draft_params * bytes_per_weight

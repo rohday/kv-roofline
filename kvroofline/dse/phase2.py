@@ -101,11 +101,14 @@ def run(
     grid: SweepGrid = PHASE2_GRID,
     out_dir: Path | None = None,
     log=print,
+    transform=None,
 ) -> list[dict]:
-    """Maps and summary rows of `models`; writes maps.csv and summary.csv to `out_dir` if given."""
+    """Maps and summary rows of `models`; writes maps.csv and summary.csv to `out_dir` if given.
+    `transform` (model -> model) changes each model before its maps are computed (routing skew)."""
     summary, map_rows = [], []
     for name in models:
-        for (set_name, n), maps in model_maps(ZOO[name], selections, grid).items():
+        model = ZOO[name] if transform is None else transform(ZOO[name])
+        for (set_name, n), maps in model_maps(model, selections, grid).items():
             for m in maps.values():
                 row = summary_row(name, set_name, m)
                 summary.append(row)

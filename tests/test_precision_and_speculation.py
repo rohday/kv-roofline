@@ -103,7 +103,10 @@ def test_verification_multiplies_flops_not_bytes():
         a, b = decode_step(ZOO[name], 8192, 8), decode_step(ZOO[name], 8192, 8, speculative=spec)
         assert b.flops_dense == 4 * a.flops_dense and b.flops_attn == 4 * a.flops_attn and b.flops_state == 4 * a.flops_state
         assert b.ops_dequant == a.ops_dequant  # the KV cache is read, and dequantized, once
-        assert (b.weight_bytes, b.kv_traffic_bytes, b.state_traffic_bytes) == (a.weight_bytes, a.kv_traffic_bytes, a.state_traffic_bytes)
+        assert (b.kv_traffic_bytes, b.state_traffic_bytes) == (a.kv_traffic_bytes, a.state_traffic_bytes)
+        # weights are read once; a mixture of experts routes every verified position (8 x 4 tokens)
+        assert b.weight_bytes == ZOO[name].weight_bytes_read(8 * 4)
+        assert (b.weight_bytes == a.weight_bytes) == (ZOO[name].moe is None)
         assert b.tokens == pytest.approx(8 * spec.tokens_per_step)
         assert b.data_class(WEIGHTS).bytes_written == 0
     kv_a, kv_b = (decode_step(LLAMA3_8B, 8192, 8, speculative=s).data_class(KV_GLOBAL) for s in (None, spec))
@@ -133,7 +136,7 @@ def test_drafter_weights_are_read_per_drafted_token_and_stored_once():
     spec = SpeculativeDecoding(2, 0.7, draft_params=draft)
     for name in ("Llama-3-8B", "DeepSeek-V3"):
         a, b = decode_step(ZOO[name], 8192, 4), decode_step(ZOO[name], 8192, 4, speculative=spec)
-        assert b.weight_bytes == pytest.approx(a.weight_bytes + 2 * 2 * draft)
+        assert b.weight_bytes == pytest.approx(ZOO[name].weight_bytes_read(4 * 3) + 2 * 2 * draft)
         assert b.weight_capacity_bytes == pytest.approx(a.weight_capacity_bytes + 2 * draft)
         assert b.flops_dense == pytest.approx(3 * a.flops_dense + 2 * 4 * 2 * draft)
         read = sum(r.bytes_read for r in b.data_classes)
