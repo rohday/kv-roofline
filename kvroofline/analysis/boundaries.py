@@ -40,6 +40,7 @@ def _stored_bytes_per_element(kv_format: KVFormat) -> float:
 
 def _pieces(model: ModelConfig, kv_format: KVFormat, sparsity: QuestSparsity | None):
     """Pieces (lo, hi, G, beta, a, ck) of K / (B e) as a function of C, in bytes per KV element."""
+    model.require_uniform("the closed-form boundaries")
     window = float(kv_format.residual_tokens) if kv_format.is_quantized else 0.0
     cap = sparsity.token_budget / (1 - 1 / sparsity.page_size) if sparsity is not None else 0.0
     cuts = sorted({0.0, window, cap}) + [math.inf]
@@ -121,6 +122,7 @@ def traffic_ratio_at_wall(model: ModelConfig, hw: HardwareConfig = BASELINE, n_c
 
     On one chip Llama-3-70B has rho = 0.36 at the wall, below 1: its baseline is never KV-traffic-bound while it fits.
     """
+    model.require_uniform("traffic_ratio_at_wall")
     return (n_chips * hw.hbm_capacity - model.weight_bytes()) / model.weight_bytes()
 
 

@@ -1,13 +1,26 @@
-"""Per-step FLOPs and memory traffic of autoregressive decode (review, Section 7).
+"""Per-step FLOPs and memory traffic of autoregressive decode (review, Section 7; Phase 2 plan, Section 4).
 
 This module gives the HBM-only limit of the model: all KV traffic is served
 from HBM. The SRAM tier is added in the hierarchy module.
+
+The step is built per layer group (`ModelConfig.layer_groups`):
+
+- attention and latent groups cache one entry per token (windowed groups at most
+  the window); KV quantization applies to every cached element, including the
+  latent; Quest sparse reads apply to global groups only (a windowed layer
+  already reads at most its window);
+- recurrent groups hold a fixed state per request, read and written once per
+  step and never compressed.
+
+Weights: a dense model reads every weight once per step; an MoE model reads its
+shared parameters and the distinct routed experts selected by the batch, while
+HBM must still store every expert.
 """
 
 from dataclasses import dataclass
 
 from kvroofline.workload.kv_formats import BF16, FULL_PRECISION_BYTES, KVFormat
-from kvroofline.workload.model_params import ModelConfig
+from kvroofline.workload.model_params import ATTENTION, ModelConfig
 from kvroofline.workload.sparsity import QuestSparsity
 
 
@@ -17,23 +30,33 @@ class DecodeStep:
     kv_format: str
     context: int
     batch: int
-    kv_read_fraction: float  # rho
+    kv_read_fraction: float  # rho: KV bytes read over KV bytes stored
     flops_dense: float
     flops_attn: float
     ops_dequant: float
-    weight_bytes: float
+    weight_bytes: float  # weight bytes read this step
     kv_footprint_bytes: float  # resident KV cache, all requests
     kv_traffic_bytes: float  # KV bytes read this step, all requests
     sparsity: QuestSparsity | None = None
     n_layers: int = 0
+    weight_stored_bytes: float | None = None  # all weights, for the capacity check; None: equal to weight_bytes
+    state_footprint_bytes: float = 0.0  # recurrent state, all requests
+    state_traffic_bytes: float = 0.0  # recurrent state read and written this step, all requests
+    flops_state: float = 0.0  # recurrent-layer FLOPs this step
+    uniform: bool = True  # built from a uniform model (one attention group, dense feed-forward)
 
     @property
     def flops(self) -> float:
-        return self.flops_dense + self.flops_attn + self.ops_dequant
+        return self.flops_dense + self.flops_attn + self.ops_dequant + self.flops_state
+
+    @property
+    def weight_capacity_bytes(self) -> float:
+        """Weight bytes HBM must hold."""
+        return self.weight_bytes if self.weight_stored_bytes is None else self.weight_stored_bytes
 
     @property
     def hbm_bytes(self) -> float:
-        return self.weight_bytes + self.kv_traffic_bytes
+        return self.weight_bytes + self.kv_traffic_bytes + self.state_traffic_bytes
 
     @property
     def arithmetic_intensity(self) -> float:
@@ -49,27 +72,58 @@ def decode_step(
     sparsity: QuestSparsity | None = None,
     bytes_per_weight: float = 2.0,
 ) -> DecodeStep:
-    """FLOPs and bytes for one decode step of `batch` requests at `context` tokens each."""
-    rho = 1.0 if sparsity is None else sparsity.read_fraction(model.n_layers, context)
-    footprint = batch * kv_format.footprint_bytes(model.kv_elems_per_token, context)
-    quantized_elems_read = (
-        rho * batch * model.kv_elems_per_token * kv_format.quantized_tokens(context)
-    )
+    """FLOPs and bytes for one decode step of `batch` requests at `context` tokens each.
+
+    For a uniform model every term is computed with the same operations, in the same
+    order, as before layer groups were introduced, so its results are unchanged.
+    """
+    footprint = traffic = quantized_elems_read = flops_attn = 0.0
+    state_footprint = state_traffic = flops_state = 0.0
+    read_fractions = []
+    for g in model.layer_groups:
+        if not g.caches_tokens:
+            state = batch * g.n_layers * g.state_elems * g.state_bytes_per_elem
+            state_footprint += state
+            state_traffic += 2 * state  # read and written once per step
+            flops_state += batch * g.n_layers * g.state_flops_per_token
+            continue
+        c = g.cached_tokens(context)
+        rho = 1.0 if sparsity is None or not g.is_global else sparsity.read_fraction(g.n_layers, c)
+        read_fractions.append(rho)
+        group_footprint = batch * kv_format.footprint_bytes(g.kv_elems_per_token, c)
+        footprint += group_footprint
+        traffic += rho * group_footprint
+        quantized_elems_read += rho * batch * g.kv_elems_per_token * kv_format.quantized_tokens(c)
+        # Sparse attention scores only the tokens it reads, so this term scales with rho.
+        if g.kind == ATTENTION:
+            flops_attn += 4 * batch * g.n_layers * g.attn_width * c * rho
+        else:
+            flops_attn += batch * g.n_layers * g.latent_flops_per_token * c * rho
+    if len(read_fractions) == 1:
+        kv_read_fraction = read_fractions[0]
+    else:
+        kv_read_fraction = traffic / footprint if footprint else 1.0
+    weight_read = model.weight_bytes_read(batch, bytes_per_weight)
+    weight_stored = model.weight_bytes(bytes_per_weight)
     return DecodeStep(
         model=model.name,
         kv_format=kv_format.name,
         context=context,
         batch=batch,
-        kv_read_fraction=rho,
-        flops_dense=2 * batch * model.n_params,
-        # Sparse attention scores only the tokens it reads, so this term scales with rho.
-        flops_attn=4 * batch * model.n_layers * model.attn_width * context * rho,
+        kv_read_fraction=kv_read_fraction,
+        flops_dense=2 * batch * model.n_params_active,
+        flops_attn=flops_attn,
         ops_dequant=kv_format.dequant_ops_per_elem * quantized_elems_read,
-        weight_bytes=model.weight_bytes(bytes_per_weight),
+        weight_bytes=weight_read,
         kv_footprint_bytes=footprint,
-        kv_traffic_bytes=rho * footprint,
+        kv_traffic_bytes=traffic,
         sparsity=sparsity,
         n_layers=model.n_layers,
+        weight_stored_bytes=None if weight_stored == weight_read else weight_stored,
+        state_footprint_bytes=state_footprint,
+        state_traffic_bytes=state_traffic,
+        flops_state=flops_state,
+        uniform=model.is_uniform,
     )
 
 
@@ -99,7 +153,8 @@ def kv_weight_crossover(
     kv_format: KVFormat = BF16,
     bytes_per_weight: float = 2.0,
 ) -> float:
-    """Context length at which dense per-step KV traffic equals weight traffic (Singh, 2026, Eq. 12)."""
+    """Context length at which dense per-step KV traffic equals weight traffic (Singh, 2026, Eq. 12). Uniform models only."""
+    model.require_uniform("kv_weight_crossover")
     return _context_for_kv_bytes(model, kv_format, batch, model.weight_bytes(bytes_per_weight))
 
 
@@ -112,8 +167,9 @@ def hbm_capacity_context(
 ) -> float | None:
     """Longest context whose KV cache fits in HBM beside the weights (Singh, 2026, Eq. 13).
 
-    Returns None when the weights alone do not fit.
+    Returns None when the weights alone do not fit. Uniform models only.
     """
+    model.require_uniform("hbm_capacity_context")
     free_bytes = hbm_capacity_bytes - model.weight_bytes(bytes_per_weight)
     if free_bytes <= 0:
         return None

@@ -37,6 +37,7 @@ def kv_bytes_per_token(model: ModelConfig) -> float:
 
 def gqa_ratio(model: ModelConfig) -> float:
     """g = query heads per KV head."""
+    model.require_uniform("gqa_ratio")
     return model.n_heads / model.n_kv_heads
 
 
@@ -55,6 +56,7 @@ def nominal_stored_size(kv_format: KVFormat) -> float:
 
 def read_fraction(model: ModelConfig, sparsity: QuestSparsity | None, context: int) -> float:
     """f(C): fraction of the stored KV cache read per step, including Quest dense layers and page metadata."""
+    model.require_uniform("read_fraction")
     return 1.0 if sparsity is None else sparsity.read_fraction(model.n_layers, context)
 
 
@@ -136,7 +138,11 @@ def ratios(
     sparsity: QuestSparsity | None = None,
     hw: HardwareConfig = BASELINE,
 ) -> Ratios:
-    """Governing ratios of a decode step with BF16 weights (the sweep's convention: W = 2N, weight FLOPs = B W)."""
+    """Governing ratios of a decode step with BF16 weights (the sweep's convention: W = 2N, weight FLOPs = B W).
+
+    Uniform dense models only; the ratios of layer groups and experts are Phase 2, Section 5.1.
+    """
+    model.require_uniform("ratios")
     s = stored_size_factor(kv_format, context)
     f = read_fraction(model, sparsity, context)
     footprint = batch * context * kv_bytes_per_token(model) * s
