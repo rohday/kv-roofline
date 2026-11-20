@@ -190,6 +190,29 @@ EVIDENCE: tuple[EvidencePoint, ...] = (
 )
 
 
+# Evidence family of each model (Phase 2 plan, Section 6). The families are those of the evidence points: Llama,
+# Mistral and LongChat models are llama-like, Qwen models qwen-like. Models of an architecture without published
+# evidence in this set (MoE, latent attention, local-global and hybrid models, Phi-3) have no family, and their
+# compressed designs are labelled "no-evidence" until evidence for them is added. A model not listed has no family.
+MODEL_FAMILIES = {
+    "Llama-3-8B": "llama-like",
+    "Llama-3-70B": "llama-like",
+    "Llama-3.1-8B": "llama-like",
+    "Llama-3.1-70B": "llama-like",
+    "Llama-3.1-405B": "llama-like",
+    "Llama-3.2-1B": "llama-like",
+    "Llama-3.2-3B": "llama-like",
+    "Llama-2-7B": "llama-like",
+    "Mistral-7B-v0.1": "llama-like",
+    "Qwen2.5-14B": "qwen-like",
+}
+
+
+def model_family(model_name: str) -> str | None:
+    """Evidence family of a model, or None if no evidence in this set covers its architecture."""
+    return MODEL_FAMILIES.get(model_name)
+
+
 def _coverage(points: list[EvidencePoint], context: int, min_retention: float) -> str:
     extents = [p.extent(min_retention).max_context for p in points]
     extents = [c for c in extents if c is not None]
@@ -243,3 +266,19 @@ def published_range_label(
     return _coverage(
         [p for p in pool if p.kind == "sparse" and p.token_budget <= sparsity.token_budget], context, min_retention
     )
+
+
+def published_range_label_for_model(
+    kv_format: KVFormat,
+    sparsity: QuestSparsity | None,
+    context: int,
+    model_name: str,
+    min_retention: float = DEFAULT_MIN_RETENTION,
+) -> str:
+    """`published_range_label` with the evidence family of the model; "no-evidence" for every compressed
+    design of a model without a family."""
+    family = model_family(model_name)
+    if family is not None:
+        return published_range_label(kv_format, sparsity, context, family, min_retention)
+    compressed = kv_format.is_quantized or (sparsity is not None and sparsity.layer_fraction(context) < 1.0)
+    return "no-evidence" if compressed else "uncompressed"
