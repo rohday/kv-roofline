@@ -2,7 +2,7 @@
 
 **Roofline-Guided Design-Space Exploration for KV-Cache-Bound Long-Context LLM Inference**
 
-Last updated: 2026-11-17
+Last updated: 2026-11-20
 
 This document states the problem, the framing of the analysis, the plan of work and the current status. The repository layout and conventions are described in [`README.md`](README.md); terms are defined in [`GLOSSARY.md`](GLOSSARY.md); detailed results are in [`results.md`](results.md); the plan of the phase in progress is in [`docs/phase1-plan.md`](docs/phase1-plan.md).
 
@@ -122,12 +122,12 @@ The regime map then gives the best design and the binding limit for every worklo
 |---|---|---|
 | 0. Baseline model and sweep | Decode model, two-tier roofline, cost model, sweep, energy per token, accuracy range, attention model | Done |
 | 1. Governing ratios, ceilings and regime maps under constraints | Sweep extended to the physical HBM bandwidth limit and to multiple chips; closed-form ratios, boundaries, ceilings, bottleneck sequence and improvement per mm² and per W, checked against the sweep; regime maps under user-specified constraints | Done; Sections 4.6 to 4.8 of [`results.md`](results.md); plan in [`docs/phase1-plan.md`](docs/phase1-plan.md) |
-| 2. Model breadth | Model sizes from 1B to 405B; dense GQA, MHA, MLA, MoE and sliding-window models as points and moves on the map | Planned; extends the problem statement |
+| 2. Model breadth | Model sizes from 1B to 405B; dense GQA, MHA, MLA, MoE, sliding-window and hybrid linear-attention models as points and moves on the map; FP8 weights and an FP8 KV format; speculative decoding | In progress; plan in [`docs/phase2-plan.md`](docs/phase2-plan.md), model configurations in [`docs/phase2-model-configs.md`](docs/phase2-model-configs.md); extends the problem statement |
 | 3. KV requirements and technology fit | Requirement specification; memory-technology layer with three tiers and the seven measures | Planned; extends the problem statement |
 | 4. Calibration | Measured decode efficiency, per-head attention statistics and KV bit-error tolerance on small models | Planned |
 | 5. Results and visualization | Regime recommendations (one memory configuration per regime); figures chosen per result | Planned |
 
-Phase 2 adds points to the map that Phase 1 defines. Phase 3 begins by fixing the quantities each decode step reports for every data class:
+Phase 2 adds points to the map that Phase 1 defines. Each decode step reports, for every data class, the quantities that Phase 3 needs:
 
 - bytes read;
 - bytes written;
@@ -135,7 +135,7 @@ Phase 2 adds points to the map that Phase 1 defines. Phase 3 begins by fixing th
 - data lifetime;
 - footprint.
 
-The Phase 2 model types must then report the same quantities.
+Phase 2 introduces this per-class record for every model type and fills bytes read, bytes written and footprint ([`docs/phase2-plan.md`](docs/phase2-plan.md), Section 4); Phase 3 fills access granularity and data lifetime.
 
 ## 6. Results so far
 
@@ -161,7 +161,7 @@ All speed results assume ideal hardware efficiency (η = 1) and are model predic
   - Designs with less HBM bandwidth than the baseline compete only under a power cap or where the baseline's HBM is not allowed; under caps of 500, 300 and 200 W, 1, 1 and 6 workloads are won by one.
 - **Attention concentration.**
   - A 1K-token sparse-read budget misses at most 1% of attention only if the power-law exponent α is at least 1.43 to 1.61.
-  - A first measurement on two small models found α ≈ 0.9 to 1.3 and a median missed attention of 0.8 to 3.7%.
+  - α has not been measured; per-head attention statistics are measured in Phase 4.
 
 ## 7. Design decisions
 
