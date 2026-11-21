@@ -115,11 +115,11 @@ def stored_bytes_per_elem(kv_format: KVFormat) -> float:
     return kv_format.effective_bits / 8 if kv_format.is_quantized else kv_format.bits / 8
 
 
-def kv_row_bytes(group: LayerGroup, kv_format: KVFormat) -> float:
-    """Bytes of one cached token of one layer and KV head: 2 D_h s for attention (keys and values), (d_c + d_r) s
-    for the latent."""
-    per_head = 2 * group.head_dim if group.kind == ATTENTION else group.kv_elems_per_layer
-    return per_head * stored_bytes_per_elem(kv_format)
+def kv_token_bytes(group: LayerGroup, kv_format: KVFormat, heads: int) -> float:
+    """Bytes of one cached token of one layer in one key or value block of `heads` KV heads: heads D_h s for
+    attention; (d_c + d_r) s for the latent, which has no heads and a single block."""
+    per_token = heads * group.head_dim if group.kind == ATTENTION else group.kv_elems_per_layer
+    return per_token * stored_bytes_per_elem(kv_format)
 
 
 def class_granularity(
@@ -130,11 +130,16 @@ def class_granularity(
     bytes_per_weight: float,
     page_tokens: int | None,
     sparsity: QuestSparsity | None,
+    cached_tokens: int = 1,
 ) -> float:
-    """Contiguous bytes per access of class `name` (Phase 3 plan, Section 2.2).
+    """Contiguous bytes per access of class `name` (Phase 3 plan, Section 2.2), from the memory layout.
 
-    - KV and latent: one row (`kv_row_bytes`), or a page of P rows under paged KV (`page_tokens`); a global group
-      read sparsely by Quest reads Quest's pages, whatever `page_tokens` is.
+    - KV and latent read densely: keys and values are stored as separate blocks, each holding the tokens of a page
+      for all KV heads of a layer (the layout of paged KV caches), so an access is a page of P tokens times
+      H_kv D_h s (`page_tokens`), or the layer's whole cache (`cached_tokens`) without paging. The latent block holds
+      (d_c + d_r) s per token.
+    - Global KV read sparsely by Quest: Quest selects pages per KV head, so an access is a page of one head,
+      page_size D_h s, whatever `page_tokens` is (for the latent, page_size (d_c + d_r) s).
     - Recurrent state: the whole state of one request and layer.
     - Dense and shared weights: a d_model x d_model matrix, the size of the attention output projection.
     - Routed experts: one matrix of one expert in one layer, expert_params / (3 n_layers) parameters (gate, up and
@@ -149,8 +154,10 @@ def class_granularity(
         return model.moe.expert_params * bytes_per_weight / (3 * model.n_layers)
     if name == RECURRENT_STATE:
         return group.state_elems * group.state_bytes_per_elem
-    pages = sparsity.page_size if sparsity is not None and group.is_global else page_tokens
-    return kv_row_bytes(group, kv_format) * (1 if pages is None else pages)
+    if sparsity is not None and group.is_global:
+        return sparsity.page_size * kv_token_bytes(group, kv_format, heads=1)
+    tokens = cached_tokens if page_tokens is None else min(page_tokens, cached_tokens)
+    return tokens * kv_token_bytes(group, kv_format, heads=group.n_kv_heads)
 
 
 def class_lifetime_steps(
@@ -284,7 +291,11 @@ def decode_step(
     def describe(name: str) -> tuple[float, float | None]:
         members = groups.get(name, [None])
         granularity = min(
-            class_granularity(model, g, name, kv_format, bytes_per_weight, page_tokens, sparsity) for g in members
+            class_granularity(
+                model, g, name, kv_format, bytes_per_weight, page_tokens, sparsity,
+                g.cached_tokens(context) if g is not None and g.caches_tokens else 1,
+            )
+            for g in members
         )
         lifetimes = [class_lifetime_steps(g, name, output_tokens, tau) for g in members]
         return granularity, None if None in lifetimes else max(lifetimes)

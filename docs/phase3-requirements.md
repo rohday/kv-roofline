@@ -10,7 +10,7 @@ For a speed target T (tokens per second per request) and τ tokens accepted per 
 
 - **Read and write bandwidth:** R_c T/τ and W_c T/τ.
 - **Capacity:** F_c.
-- **Granularity:** contiguous bytes per access. KV: one token of one layer and KV head (2 D_h s; with Quest, its page of 16 tokens); latent: (d_c + d_r) s per token; recurrent state: the state of one request and layer; weights: a d_model × d_model matrix; experts: one matrix of one expert in one layer.
+- **Granularity:** contiguous bytes per access, from the memory layout (plan, Section 11, item 2). KV read densely: keys and values in separate blocks holding a page of P tokens for all KV heads of a layer (P H_kv D_h s), or the layer's whole cache without paging, as in the tables below; latent: (d_c + d_r) s per token. With Quest: a page of one head (16 D_h s), since Quest selects pages per head. Recurrent state: the state of one request and layer; weights: a d_model × d_model matrix; experts: one matrix of one expert in one layer.
 - **Lifetime:** steps an entry must be held. Weights and experts: the deployment. Global KV and latent: the KV of the prompt is held for the whole decode, L_out/τ steps. Windowed KV: min(C_w, L_out)/τ steps. Recurrent state: one step.
 - **Retention:** the lifetime in seconds, λ_c τ/T, at most the device lifetime Y.
 - **Writes per cell:** N_w = W_c (T/τ) Y / F_c over the device lifetime (Y = 5 years; 3, 5, 7 as sensitivity), with uniform wear levelling over the class's footprint. For dense BF16 KV, W_c/F_c = 1/C, so N_w = Y T/(τ C): KV cells are rewritten about once per request, as the request's context turns over.
@@ -29,21 +29,21 @@ C = 4,096, B = 1:
 | Class | Read (GB/s) | Write (GB/s) | Capacity (GB) | Granularity | Lifetime (steps) | Retention | Writes per cell |
 |---|---|---|---|---|---|---|---|
 | Dense and shared weights | 803 | 0 | 16.06 | 32 MiB | deployment | 5 yr | 0 |
-| Global KV | 26.84 | 0.006554 | 0.5369 | 512 B | 1,024 | 20.5 s | 1.93e6 |
+| Global KV | 26.84 | 0.006554 | 0.5369 | 8 MiB | 1,024 | 20.5 s | 1.93e6 |
 
 C = 8,192, B = 64:
 
 | Class | Read (GB/s) | Write (GB/s) | Capacity (GB) | Granularity | Lifetime (steps) | Retention | Writes per cell |
 |---|---|---|---|---|---|---|---|
 | Dense and shared weights | 803 | 0 | 16.06 | 32 MiB | deployment | 5 yr | 0 |
-| Global KV | 3,436.0 | 0.4194 | 68.72 | 512 B | 1,024 | 20.5 s | 9.63e5 |
+| Global KV | 3,436.0 | 0.4194 | 68.72 | 16 MiB | 1,024 | 20.5 s | 9.63e5 |
 
 C = 1.31e5, B = 4:
 
 | Class | Read (GB/s) | Write (GB/s) | Capacity (GB) | Granularity | Lifetime (steps) | Retention | Writes per cell |
 |---|---|---|---|---|---|---|---|
 | Dense and shared weights | 803 | 0 | 16.06 | 32 MiB | deployment | 5 yr | 0 |
-| Global KV | 3,436.0 | 0.02621 | 68.72 | 512 B | 1,024 | 20.5 s | 60,191.3 |
+| Global KV | 3,436.0 | 0.02621 | 68.72 | 256 MiB | 1,024 | 20.5 s | 60,191.3 |
 
 ### Llama-3-70B
 
@@ -52,21 +52,21 @@ C = 4,096, B = 1:
 | Class | Read (GB/s) | Write (GB/s) | Capacity (GB) | Granularity | Lifetime (steps) | Retention | Writes per cell |
 |---|---|---|---|---|---|---|---|
 | Dense and shared weights | 7,060 | 0 | 141.2 | 128 MiB | deployment | 5 yr | 0 |
-| Global KV | 67.11 | 0.01638 | 1.342 | 512 B | 1,024 | 20.5 s | 1.93e6 |
+| Global KV | 67.11 | 0.01638 | 1.342 | 8 MiB | 1,024 | 20.5 s | 1.93e6 |
 
 C = 8,192, B = 64:
 
 | Class | Read (GB/s) | Write (GB/s) | Capacity (GB) | Granularity | Lifetime (steps) | Retention | Writes per cell |
 |---|---|---|---|---|---|---|---|
 | Dense and shared weights | 7,060 | 0 | 141.2 | 128 MiB | deployment | 5 yr | 0 |
-| Global KV | 8,589.9 | 1.049 | 171.8 | 512 B | 1,024 | 20.5 s | 9.63e5 |
+| Global KV | 8,589.9 | 1.049 | 171.8 | 16 MiB | 1,024 | 20.5 s | 9.63e5 |
 
 C = 1.31e5, B = 4:
 
 | Class | Read (GB/s) | Write (GB/s) | Capacity (GB) | Granularity | Lifetime (steps) | Retention | Writes per cell |
 |---|---|---|---|---|---|---|---|
 | Dense and shared weights | 7,060 | 0 | 141.2 | 128 MiB | deployment | 5 yr | 0 |
-| Global KV | 8,589.9 | 0.06554 | 171.8 | 512 B | 1,024 | 20.5 s | 60,191.3 |
+| Global KV | 8,589.9 | 0.06554 | 171.8 | 256 MiB | 1,024 | 20.5 s | 60,191.3 |
 
 ### gpt-oss-120b
 
@@ -77,8 +77,8 @@ C = 4,096, B = 1:
 | Dense and shared weights | 212.8 | 0 | 4.255 | 15.8 MiB | deployment | 5 yr | 0 |
 | Active experts | 358.4 | 0 | 7.169 | 15.8 MiB | deployment | 5 yr | 0 |
 | Inactive experts | 0 | 0 | 222.2 | 15.8 MiB | deployment | 5 yr | 0 |
-| Global KV | 7.55 | 0.001843 | 0.151 | 256 B | 1,024 | 20.5 s | 1.93e6 |
-| Windowed KV | 0.2359 | 0.001843 | 0.004719 | 256 B | 128 | 2.56 s | 6.16e7 |
+| Global KV | 7.55 | 0.001843 | 0.151 | 4 MiB | 1,024 | 20.5 s | 1.93e6 |
+| Windowed KV | 0.2359 | 0.001843 | 0.004719 | 128 KiB | 128 | 2.56 s | 6.16e7 |
 
 C = 8,192, B = 64:
 
@@ -87,8 +87,8 @@ C = 8,192, B = 64:
 | Dense and shared weights | 212.8 | 0 | 4.255 | 15.8 MiB | deployment | 5 yr | 0 |
 | Active experts | 9,966.6 | 0 | 199.3 | 15.8 MiB | deployment | 5 yr | 0 |
 | Inactive experts | 0 | 0 | 30.07 | 15.8 MiB | deployment | 5 yr | 0 |
-| Global KV | 966.4 | 0.118 | 19.33 | 256 B | 1,024 | 20.5 s | 9.63e5 |
-| Windowed KV | 15.1 | 0.118 | 0.302 | 256 B | 128 | 2.56 s | 6.16e7 |
+| Global KV | 966.4 | 0.118 | 19.33 | 8 MiB | 1,024 | 20.5 s | 9.63e5 |
+| Windowed KV | 15.1 | 0.118 | 0.302 | 128 KiB | 128 | 2.56 s | 6.16e7 |
 
 C = 1.31e5, B = 4:
 
@@ -97,8 +97,8 @@ C = 1.31e5, B = 4:
 | Dense and shared weights | 212.8 | 0 | 4.255 | 15.8 MiB | deployment | 5 yr | 0 |
 | Active experts | 1,368.0 | 0 | 27.36 | 15.8 MiB | deployment | 5 yr | 0 |
 | Inactive experts | 0 | 0 | 202.0 | 15.8 MiB | deployment | 5 yr | 0 |
-| Global KV | 966.4 | 0.007373 | 19.33 | 256 B | 1,024 | 20.5 s | 60,191.3 |
-| Windowed KV | 0.9437 | 0.007373 | 0.01887 | 256 B | 128 | 2.56 s | 6.16e7 |
+| Global KV | 966.4 | 0.007373 | 19.33 | 128 MiB | 1,024 | 20.5 s | 60,191.3 |
+| Windowed KV | 0.9437 | 0.007373 | 0.01887 | 128 KiB | 128 | 2.56 s | 6.16e7 |
 
 ### DeepSeek-V3
 
@@ -109,7 +109,7 @@ C = 4,096, B = 1:
 | Dense and shared weights | 1,711.8 | 0 | 34.24 | 98 MiB | deployment | 5 yr | 0 |
 | Active experts | 2,043.5 | 0 | 40.87 | 26.6 MiB | deployment | 5 yr | 0 |
 | Inactive experts | 0 | 0 | 1,266.9 | 26.6 MiB | deployment | 5 yr | 0 |
-| MLA latent | 14.39 | 0.003514 | 0.2878 | 1.12 KiB | 1,024 | 20.5 s | 1.93e6 |
+| MLA latent | 14.39 | 0.003514 | 0.2878 | 4.5 MiB | 1,024 | 20.5 s | 1.93e6 |
 
 C = 8,192, B = 64:
 
@@ -118,7 +118,7 @@ C = 8,192, B = 64:
 | Dense and shared weights | 1,711.8 | 0 | 34.24 | 98 MiB | deployment | 5 yr | 0 |
 | Active experts | 56,819.2 | 0 | 1,136.4 | 26.6 MiB | deployment | 5 yr | 0 |
 | Inactive experts | 0 | 0 | 171.4 | 26.6 MiB | deployment | 5 yr | 0 |
-| MLA latent | 1,842.1 | 0.2249 | 36.84 | 1.12 KiB | 1,024 | 20.5 s | 9.63e5 |
+| MLA latent | 1,842.1 | 0.2249 | 36.84 | 9 MiB | 1,024 | 20.5 s | 9.63e5 |
 
 C = 1.31e5, B = 4:
 
@@ -127,7 +127,7 @@ C = 1.31e5, B = 4:
 | Dense and shared weights | 1,711.8 | 0 | 34.24 | 98 MiB | deployment | 5 yr | 0 |
 | Active experts | 7,798.6 | 0 | 156.0 | 26.6 MiB | deployment | 5 yr | 0 |
 | Inactive experts | 0 | 0 | 1,151.8 | 26.6 MiB | deployment | 5 yr | 0 |
-| MLA latent | 1,842.1 | 0.01405 | 36.84 | 1.12 KiB | 1,024 | 20.5 s | 60,191.3 |
+| MLA latent | 1,842.1 | 0.01405 | 36.84 | 144 MiB | 1,024 | 20.5 s | 60,191.3 |
 
 ### Qwen3-Next-80B-A3B
 
@@ -138,7 +138,7 @@ C = 4,096, B = 1:
 | Dense and shared weights | 236.5 | 0 | 4.73 | 8 MiB | deployment | 5 yr | 0 |
 | Active experts | 151.0 | 0 | 3.02 | 2 MiB | deployment | 5 yr | 0 |
 | Inactive experts | 0 | 0 | 151.6 | 2 MiB | deployment | 5 yr | 0 |
-| Global KV | 5.033 | 0.001229 | 0.1007 | 1 KiB | 1,024 | 20.5 s | 1.93e6 |
+| Global KV | 5.033 | 0.001229 | 0.1007 | 4 MiB | 1,024 | 20.5 s | 1.93e6 |
 | Recurrent state | 1.976 | 1.976 | 0.03952 | 1.05 MiB | 1 | 20 ms | 7.89e9 |
 
 C = 8,192, B = 64:
@@ -148,7 +148,7 @@ C = 8,192, B = 64:
 | Dense and shared weights | 236.5 | 0 | 4.73 | 8 MiB | deployment | 5 yr | 0 |
 | Active experts | 5,543.2 | 0 | 110.9 | 2 MiB | deployment | 5 yr | 0 |
 | Inactive experts | 0 | 0 | 43.75 | 2 MiB | deployment | 5 yr | 0 |
-| Global KV | 644.2 | 0.07864 | 12.88 | 1 KiB | 1,024 | 20.5 s | 9.63e5 |
+| Global KV | 644.2 | 0.07864 | 12.88 | 8 MiB | 1,024 | 20.5 s | 9.63e5 |
 | Recurrent state | 126.5 | 126.5 | 2.529 | 1.05 MiB | 1 | 20 ms | 7.89e9 |
 
 C = 1.31e5, B = 4:
@@ -158,7 +158,7 @@ C = 1.31e5, B = 4:
 | Dense and shared weights | 236.5 | 0 | 4.73 | 8 MiB | deployment | 5 yr | 0 |
 | Active experts | 586.5 | 0 | 11.73 | 2 MiB | deployment | 5 yr | 0 |
 | Inactive experts | 0 | 0 | 142.9 | 2 MiB | deployment | 5 yr | 0 |
-| Global KV | 644.2 | 0.004915 | 12.88 | 1 KiB | 1,024 | 20.5 s | 60,191.3 |
+| Global KV | 644.2 | 0.004915 | 12.88 | 128 MiB | 1,024 | 20.5 s | 60,191.3 |
 | Recurrent state | 7.904 | 7.904 | 0.1581 | 1.05 MiB | 1 | 20 ms | 7.89e9 |
 
 ## Retention
