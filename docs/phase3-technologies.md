@@ -2,7 +2,7 @@
 
 **Generated** by `scripts/technologies/report.py` from `kvroofline/memory/technologies.py`. Edit the parameter file and regenerate; do not edit this document.
 
-This is the technology reference of the Phase 3 plan (`docs/phase3-plan.md`, Section 3). Every technology is described on the seven measures of `MAIN.md` (latency, bandwidth, density, energy per bit, retention, endurance, error rate), with the quantities the three-tier model needs: static power, ECC overhead, access size, channels and the link to the accelerator.
+This is the technology reference of the Phase 3 plan (`docs/phase3-plan.md`, Section 3). Every technology is described on the seven measures of `MAIN.md` (latency, bandwidth, density, energy per bit, retention, endurance, error rate), with the quantities the three-tier model needs: static power, ECC overhead, access size, channels (or requests in flight) and the link to the accelerator.
 
 ## How to read the tables
 
@@ -14,7 +14,7 @@ This is the technology reference of the Phase 3 plan (`docs/phase3-plan.md`, Sec
 - **Static power.** Leakage (SRAM), refresh (gain cells) or background power (DRAM, flash). For the gain-cell and MRAM technologies only refresh is counted: their periphery leakage is not published, which favours them against SRAM.
 - **Energy.** Per bit at the memory, without the link. For the capacity tier the link to the accelerator is listed separately. SSD and Optane energies are whole-device power over bandwidth, so they include the controller and are upper bounds.
 
-**Totals.** 15 technologies, 171 values: 74 published, 17 derived, 26 secondary, 39 assumption, 15 property; 104 re-read in their source.
+**Totals.** 15 technologies, 172 values: 74 published, 18 derived, 26 secondary, 39 assumption, 15 property; 105 re-read in their source.
 
 ## Summary (nominal values)
 
@@ -334,6 +334,7 @@ Unit: drive. Basis: Samsung PM1743 15.36 TB (PCIe 5.0 x4).
 | Latency | Write latency | 20,000 | — | ns | published | yes | `pm1743` | random write latency |  |
 | Bandwidth | Read bandwidth | 14 | 10.24 – 14 | GB/s per unit | published | yes | `pm1743` | sequential read 14,000 MB/s | Low: 2,500K 4 KB random-read IOPS x 4096 B. |
 | Bandwidth | Write bandwidth | 7.1 | — | GB/s per unit | published | yes | `pm1743` | sequential write 7,100 MB/s |  |
+| Bandwidth | Requests in flight | 225 | 150 – 225 | requests per unit | derived | yes | `pm1743` | 4 KB random-read IOPS (2,500K) x random read latency (90 µs; 60 µs for smaller drives) | Little's law on the datasheet: the reads in flight at which reads of the rated latency give the rated random-read IOPS. With it, 4 KB reads reach 10.2 GB/s (the rated random-read bandwidth) and large reads the 14 GB/s sequential peak. The NVMe queues (up to 64K entries) are far deeper and do not limit. |
 | Bandwidth | Access size | 4,096 | — | B | published | yes | `pm1743` | 4 KB IOPS |  |
 | Bandwidth | Link bandwidth | 16 | — | GB/s per direction | derived | yes | `pcie` | Sun et al., Section 2 (x16: 64 GB/s) | PCIe 5.0 x4 = 64 / 4 GB/s raw. |
 | Density | Capacity | 15,360 | 3,840 – 61,440 | GB per unit | published | yes | `pm1743` | 15.36 TB | Low: 3.84 TB (micron9550). High: 61.44 TB QLC (solidigm_p5336, secondary). |
@@ -345,7 +346,7 @@ Unit: drive. Basis: Samsung PM1743 15.36 TB (PCIe 5.0 x4).
 | Error rate | Bit-error rate | 0.001 | 0.001 – 0.01 | per bit | secondary | yes | `cai17` | Section 2 (raw bit-error rates between 10^-3 and 10^-2) | Raw NAND bit-error rate. After ECC: UBER <1 sector per 10^17 bits read (pm1743, checked). |
 | Error rate | ECC overhead | 0 | — | check bits per data bit | property |  |  |  | ECC is inside the drive: the published capacity and bandwidth are data. |
 
-Not given: Channels, Static power.
+Not given: Static power.
 
 ### Reference only (checked against the requirements, not evaluated as tier designs)
 

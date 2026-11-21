@@ -31,7 +31,8 @@ Conventions:
     when the batch selects them.
 - **Effective bandwidth** (item 5, calibrated against Ramulator 2.1 in step 4; plan, Section 11, item 2). A read of
   g bytes moves g' = ceil(g / a) a bytes from a tier with access size a. BW_eff = min(eta(g') BW_peak,
-  N_out g' / (L + g' / BW_peak)): Little's law for N_out requests in flight (channels x `QUEUE_DEPTH`), each taking
+  N_out g' / (L + g' / BW_peak)): Little's law for N_out requests in flight (channels x `QUEUE_DEPTH`, or the
+  technology's own requests in flight per unit where it gives them, as for the NAND SSD), each taking
   the latency plus its own transfer time, under the plateau eta(g') BW_peak that requests of g' bytes reach. The
   row-locality efficiency eta(g') = k / (k + k0), k = max(1, g' / S) with S the stripe (the bytes a request spans to
   place one transaction in every channel of the tier), is fitted to the simulator for the DRAM technologies
@@ -373,6 +374,8 @@ def capacity_tier(key: str, units: int, ecc: bool = True, corner: str = "nominal
     link_pj = _pick(t.link_energy_pj_per_bit, corner)
     read_pj = _pick(t.read_energy_pj_per_bit, corner)
     channels = _pick(t.channels, corner, ASSUMED_CHANNELS.get(key, math.inf))
+    # requests in flight: given per unit (a drive's own concurrency), or channels x the controller queue
+    outstanding = _pick(t.queue_depth, corner) * units if t.queue_depth else channels * units * QUEUE_DEPTH
     return Tier(
         name=f"{units}x {key}",
         capacity=units * _pick(t.capacity_gb, corner) * 1e9,
@@ -383,7 +386,7 @@ def capacity_tier(key: str, units: int, ecc: bool = True, corner: str = "nominal
         static_w=_pick(t.static_w_per_gib, corner) * units * _pick(t.capacity_gb, corner) * 1e9 / GiB * (1 + e),
         retention_s=_pick(t.retention_s, corner, math.inf),
         latency_s=_pick(t.read_latency_ns, corner) * 1e-9,
-        outstanding=channels * units * QUEUE_DEPTH,
+        outstanding=outstanding,
         access_bytes=_pick(t.access_bytes, corner),
         stripe_bytes=ROW_LOCALITY.get(key, (0.0, 0.0))[1] * units,
         row_miss_k0=ROW_LOCALITY.get(key, (0.0, 0.0))[0],
