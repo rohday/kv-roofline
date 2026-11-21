@@ -78,6 +78,7 @@ UNITS = {
     "ecc_overhead": "check bits per data bit",
     "access_bytes": "B",
     "channels": "per unit",
+    "queue_depth": "requests per unit",
     "link_bandwidth_gb_s": "GB/s per direction",
     "link_energy_pj_per_bit": "pJ/bit",
 }
@@ -98,6 +99,7 @@ LABELS = {
     "ecc_overhead": "ECC overhead",
     "access_bytes": "Access size",
     "channels": "Channels",
+    "queue_depth": "Requests in flight",
     "link_bandwidth_gb_s": "Link bandwidth",
     "link_energy_pj_per_bit": "Link energy",
 }
@@ -105,7 +107,7 @@ LABELS = {
 # The seven measures of MAIN.md and the fields that describe each.
 MEASURES = {
     "Latency": ("read_latency_ns", "write_latency_ns"),
-    "Bandwidth": ("read_bandwidth_gb_s", "write_bandwidth_gb_s", "channels", "access_bytes", "link_bandwidth_gb_s"),
+    "Bandwidth": ("read_bandwidth_gb_s", "write_bandwidth_gb_s", "channels", "queue_depth", "access_bytes", "link_bandwidth_gb_s"),
     "Density": ("density_mib_per_mm2", "capacity_gb"),
     "Energy per bit": ("read_energy_pj_per_bit", "write_energy_pj_per_bit", "static_w_per_gib", "link_energy_pj_per_bit"),
     "Retention": ("retention_s",),
@@ -136,6 +138,7 @@ class Technology:
     ecc_overhead: Value | None = None
     access_bytes: Value | None = None
     channels: Value | None = None
+    queue_depth: Value | None = None  # requests in flight per unit, for a technology whose concurrency no channel count gives
     link_bandwidth_gb_s: Value | None = None  # path to the accelerator, where it is not the memory itself
     link_energy_pj_per_bit: Value | None = None
     note: str = ""
@@ -707,6 +710,12 @@ NAND_SSD = Technology(
                      note="Raw NAND bit-error rate. After ECC: UBER <1 sector per 10^17 bits read (pm1743, checked)."),
     ecc_overhead=v(0.0, kind="property", note="ECC is inside the drive: the published capacity and bandwidth are data."),
     access_bytes=v(4096, source="pm1743", location="4 KB IOPS", checked=True),
+    queue_depth=v(2.5e6 * 90e-6, 2.5e6 * 60e-6, 2.5e6 * 90e-6, "pm1743",
+                  "4 KB random-read IOPS (2,500K) x random read latency (90 µs; 60 µs for smaller drives)", kind="derived",
+                  checked=True,
+                  note="Little's law on the datasheet: the reads in flight at which reads of the rated latency give the rated "
+                  "random-read IOPS. With it, 4 KB reads reach 10.2 GB/s (the rated random-read bandwidth) and large reads "
+                  "the 14 GB/s sequential peak. The NVMe queues (up to 64K entries) are far deeper and do not limit."),
     link_bandwidth_gb_s=v(16, source="pcie", location="Sun et al., Section 2 (x16: 64 GB/s)", kind="derived", checked=True,
                           note="PCIe 5.0 x4 = 64 / 4 GB/s raw."),
     link_energy_pj_per_bit=v(6.0, source="pcie", location="Sun et al., Section 1", kind="secondary", checked=True),

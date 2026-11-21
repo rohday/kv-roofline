@@ -137,17 +137,22 @@ def detail_table(t: Technology) -> list[str]:
 
 # Quantities that do not apply to a tier (an absent write latency means "as the read latency").
 NOT_APPLICABLE = {
-    "on-chip": {"write_latency_ns", "capacity_gb", "channels", "access_bytes", "link_bandwidth_gb_s", "link_energy_pj_per_bit"},
+    "on-chip": {"write_latency_ns", "capacity_gb", "channels", "queue_depth", "access_bytes", "link_bandwidth_gb_s",
+                "link_energy_pj_per_bit"},
     "main": {"write_latency_ns", "density_mib_per_mm2", "link_bandwidth_gb_s", "link_energy_pj_per_bit"},
     "capacity": {"write_latency_ns", "density_mib_per_mm2"},
-    "reference": {"write_latency_ns", "channels", "link_bandwidth_gb_s", "link_energy_pj_per_bit"},
+    "reference": {"write_latency_ns", "channels", "queue_depth", "link_bandwidth_gb_s", "link_energy_pj_per_bit"},
 }
+# Either quantity gives a technology's concurrency (requests in flight = channels x the controller queue, or given)
+ALTERNATIVES = {"channels": "queue_depth", "queue_depth": "channels"}
 
 
 def missing(t: Technology) -> list[str]:
     """Quantities of the seven measures that apply to the technology's tier but are not given."""
     skip = NOT_APPLICABLE[t.tier]
-    return [LABELS[f] for names in MEASURES.values() for f in names if f not in skip and getattr(t, f) is None]
+    return [LABELS[f] for names in MEASURES.values() for f in names
+            if f not in skip and getattr(t, f) is None and (f not in ALTERNATIVES or getattr(t, ALTERNATIVES[f]) is None)
+            and not (f == "queue_depth" and getattr(t, "channels") is None)]
 
 
 def counts() -> tuple[int, int, dict[str, int]]:
@@ -167,7 +172,7 @@ def render() -> str:
         "This is the technology reference of the Phase 3 plan (`docs/phase3-plan.md`, Section 3). Every technology is "
         "described on the seven measures of `MAIN.md` (latency, bandwidth, density, energy per bit, retention, "
         "endurance, error rate), with the quantities the three-tier model needs: static power, ECC overhead, access "
-        "size, channels and the link to the accelerator.",
+        "size, channels (or requests in flight) and the link to the accelerator.",
         "",
         "## How to read the tables",
         "",

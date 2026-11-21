@@ -389,3 +389,14 @@ def test_prefetch_bound_lies_between_the_serialized_and_overlapped_bounds():
     # without tier-2 traffic the prefetch bound is the serialized bound
     base = evaluate_three_tier(decode_step(LLAMA3_8B, 8192, 4), d)
     assert base.tiers[2].time == 0 and base.t_prefetch == base.t_summed
+
+
+def test_ssd_concurrency_reproduces_its_datasheet():
+    """The SSD keeps its rated random-read IOPS x read latency reads in flight (Little's law on the PM1743 datasheet):
+    4 KiB reads reach the rated random-read bandwidth (2,500K IOPS x 4 KiB), large reads the sequential peak."""
+    ssd = capacity_tier("ssd", 1)
+    assert ssd.outstanding == pytest.approx(2.5e6 * 90e-6)
+    assert ssd.effective_bandwidth(ssd.read_bandwidth, 4096) == pytest.approx(2.5e6 * 4096, rel=0.01)
+    assert ssd.effective_bandwidth(ssd.read_bandwidth, 2**20) == pytest.approx(ssd.read_bandwidth, rel=0.05)
+    assert capacity_tier("ssd", 3).outstanding == 3 * ssd.outstanding
+    assert capacity_tier("lpddr5x", 4).outstanding == 4 * 4 * QUEUE_DEPTH  # channels x the controller queue
