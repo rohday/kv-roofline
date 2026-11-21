@@ -29,10 +29,17 @@ Conventions:
   - EXPERT_OFFLOAD: tier 1 holds the shared weights, the recurrent state, the KV cache and as many routed experts
     as fit, the most popular first (routing of `MoESpec`); the other experts stay in tier 2 and are read from it
     when the batch selects them.
-- **Effective bandwidth** (item 5). A read of g bytes moves ceil(g / a) a bytes from a tier with access size a.
-  Little's law limits the bandwidth to N_out g' / L, with N_out the requests the tier keeps in flight
-  (channels x `QUEUE_DEPTH`) and g' the bytes moved per request: BW_eff = min(BW_peak, N_out g' / L). A tier
-  without a latency or channel count is not limited.
+- **Effective bandwidth** (item 5, calibrated against Ramulator 2.1 in step 4; plan, Section 11, item 2). A read of
+  g bytes moves g' = ceil(g / a) a bytes from a tier with access size a. BW_eff = min(eta(g') BW_peak,
+  N_out g' / (L + g' / BW_peak)): Little's law for N_out requests in flight (channels x `QUEUE_DEPTH`), each taking
+  the latency plus its own transfer time, under the plateau eta(g') BW_peak that requests of g' bytes reach. The
+  row-locality efficiency eta(g') = k / (k + k0), k = max(1, g' / S) with S the stripe (the bytes a request spans to
+  place one transaction in every channel of the tier), is fitted to the simulator for the DRAM technologies
+  (`ROW_LOCALITY`, k0 and the simulated stripe per unit); other tiers have eta = 1. A tier without a latency or channel
+  count is not
+  limited by Little's law. The plan's form min(BW_peak, N_out g / L) is the limit g' << BW_peak L, eta = 1. Writes use
+  the class's access size too: new tokens are appended to the current page and written in page-sized units, as
+  offloading systems coalesce them, so a token's KV is not rounded up to a flash page on its own.
 - **ECC** (item 7). On-chip macro figures (density, macro bandwidth, energy) are raw: with ECC overhead e the data
   capacity and bandwidth are the raw values over 1 + e and the energy per data bit is (1 + e) times the raw value.
   Product figures (HBM, LPDDR5X, DDR5, flash) are data figures with side-band ECC: capacity and bandwidth are kept
@@ -79,9 +86,24 @@ COLD_KV = "cold_kv"
 EXPERT_OFFLOAD = "expert_offload"
 PLACEMENTS = (BASELINE, HOT_KV, COLD_KV, EXPERT_OFFLOAD)
 
-# Requests in flight per channel. ASSUMPTION: a typical read-queue depth of a DRAM controller (Ramulator2's default
-# request buffer); checked against Ramulator2 in step 4 of the plan.
-QUEUE_DEPTH = 32
+# Requests in flight per independent channel (an HBM pseudo-channel, a DDR5 subchannel, an LPDDR5 channel): the read
+# queue of the controllers simulated in Ramulator 2.1 (64 per independent channel, 128 per HBM channel; plan, Section
+# 11, item 2; docs/phase3-ramulator.md). Ramulator's default of 32 per HBM channel caps a stack at about half its pins.
+QUEUE_DEPTH = 64
+
+# Row locality per unit, fitted to Ramulator 2.1 (kvroofline/memory/ramulator_check.py; a test checks these against the
+# fit): (k0, the row-miss cost in transaction times; the stripe in bytes, channels x transaction bytes of one simulated
+# unit). HBM3 for HBM3 and HBM3E, HBM4 for HBM4, DDR5 for DDR5 behind CXL, LPDDR5 for LPDDR5X.
+ROW_LOCALITY = {
+    "hbm3": (1.85, 512.0),
+    "hbm3e": (1.85, 512.0),
+    "hbm4": (1.64, 1024.0),
+    "cxl-ddr5": (0.03, 128.0),
+    "lpddr5x": (1.42, 128.0),
+}
+# Channels per unit where the technology gives none, for the requests in flight. ASSUMPTION: a x64 LPDDR5X package has
+# four x16 channels; a DDR5 DIMM behind a CXL expander two 32-bit subchannels (the simulated units).
+ASSUMED_CHANNELS = {"lpddr5x": 4, "cxl-ddr5": 2}
 
 # Capacity-tier technologies whose link is shared by all units (one NVLink-C2C to a Grace-like memory); for the
 # others each unit has its own link (a PCIe or CXL x16 per expander or drive). High-bandwidth flash sits on the
@@ -112,6 +134,8 @@ class Tier:
     latency_s: float = 0.0  # 0: not limited by Little's law
     outstanding: float = math.inf  # requests in flight
     access_bytes: float = 0.0  # 0: no rounding of reads to an access size
+    stripe_bytes: float = 0.0  # per chip: bytes a request spans to place one transaction in every channel
+    row_miss_k0: float = 0.0  # row-miss cost in transaction times; 0: no row-locality efficiency
     area_mm2: float = 0.0  # on-chip area (tier 0 built from a technology)
 
     def bytes_moved(self, nbytes: float, granularity: float | None) -> float:
@@ -121,13 +145,22 @@ class Tier:
         moved = math.ceil(granularity / self.access_bytes - 1e-9) * self.access_bytes
         return nbytes * max(1.0, moved / granularity)
 
+    def efficiency(self, granularity: float | None) -> float:
+        """Row-locality efficiency eta(g) = k / (k + k0), k = max(1, g' / stripe); 1 without k0."""
+        if not self.row_miss_k0 or not self.stripe_bytes or not granularity:
+            return 1.0
+        k = max(1.0, self.bytes_moved(granularity, granularity) / self.stripe_bytes)
+        return k / (k + self.row_miss_k0)
+
     def effective_bandwidth(self, peak: float, granularity: float | None, n_chips: int = 1) -> float:
-        """Little's law: min(peak, N_out g' / L), per chip times `n_chips` (g' the bytes moved per request)."""
-        bw = peak * n_chips
+        """min(eta(g) peak, N_out g' / (L + g' / peak)) per chip, times `n_chips` (g' the bytes moved per request):
+        Little's law for N_out requests that each take the latency plus their own transfer time, under the plateau
+        that requests of g bytes reach (formula C of docs/phase3-ramulator.md)."""
+        bw = self.efficiency(granularity) * peak * n_chips
         if not self.latency_s or math.isinf(self.outstanding) or not granularity:
             return bw
         moved = self.bytes_moved(granularity, granularity)
-        return min(bw, self.outstanding * n_chips * moved / self.latency_s)
+        return min(bw, self.outstanding * n_chips * moved / (self.latency_s + moved / peak))
 
 
 @dataclass(frozen=True)
@@ -316,6 +349,8 @@ def main_tier(hbm: HBMConfig, capacity: float = 192e9, ecc: bool = True, corner:
         latency_s=_pick(t.read_latency_ns, corner) * 1e-9,
         outstanding=_pick(t.channels, corner, math.inf) * hbm.stacks * QUEUE_DEPTH,
         access_bytes=_pick(t.access_bytes, corner),
+        stripe_bytes=ROW_LOCALITY.get(t.key, (0.0, 0.0))[1] * hbm.stacks,
+        row_miss_k0=ROW_LOCALITY.get(t.key, (0.0, 0.0))[0],
     )
 
 
@@ -337,7 +372,7 @@ def capacity_tier(key: str, units: int, ecc: bool = True, corner: str = "nominal
     link_total = link if key in SHARED_LINK else link * units
     link_pj = _pick(t.link_energy_pj_per_bit, corner)
     read_pj = _pick(t.read_energy_pj_per_bit, corner)
-    channels = _pick(t.channels, corner, math.inf)
+    channels = _pick(t.channels, corner, ASSUMED_CHANNELS.get(key, math.inf))
     return Tier(
         name=f"{units}x {key}",
         capacity=units * _pick(t.capacity_gb, corner) * 1e9,
@@ -350,6 +385,8 @@ def capacity_tier(key: str, units: int, ecc: bool = True, corner: str = "nominal
         latency_s=_pick(t.read_latency_ns, corner) * 1e-9,
         outstanding=channels * units * QUEUE_DEPTH,
         access_bytes=_pick(t.access_bytes, corner),
+        stripe_bytes=ROW_LOCALITY.get(key, (0.0, 0.0))[1] * units,
+        row_miss_k0=ROW_LOCALITY.get(key, (0.0, 0.0))[0],
     )
 
 

@@ -18,6 +18,7 @@ from kvroofline.memory.three_tier import (
     HOT_KV,
     PLACEMENTS,
     QUEUE_DEPTH,
+    ROW_LOCALITY,
     Design,
     Tier,
     capacity_tier,
@@ -110,7 +111,7 @@ def test_sram_technology_tier_is_the_two_tier_sram():
         hw = replace(HW, sram_capacity=cap)
         tech = Design(
             "tech",
-            replace(main_tier(BASELINE_HBM, ecc=False), latency_s=0.0, write_pj_per_bit=3.9),
+            replace(main_tier(BASELINE_HBM, ecc=False), latency_s=0.0, row_miss_k0=0.0, write_pj_per_bit=3.9),
             HW.peak_flops,
             on_chip_tier("sram", capacity=cap, ecc=False),
         )
@@ -125,24 +126,48 @@ def test_sram_technology_tier_is_the_two_tier_sram():
 # Little's law and access size (plan, Section 4, item 5)
 
 
-def test_infinite_concurrency_gives_the_peak_bandwidth():
+def test_infinite_concurrency_gives_the_plateau():
+    """With unlimited requests in flight (or no latency) a tier serves at its plateau eta(g) peak; without the
+    row-locality efficiency as well, at its peak (plan, Section 8, check 2)."""
     hbm = main_tier(hbm_config(4e12, (HBM_GENERATIONS[2],)))
-    step = decode_step(ZOO["gpt-oss-120b"], 65536, 16)
-    d = Design("d", hbm, HW.peak_flops)
-    unlimited = Design("d", replace(hbm, outstanding=math.inf), HW.peak_flops)
-    no_latency = Design("d", replace(hbm, latency_s=0.0), HW.peak_flops)
-    t = [evaluate_three_tier(step, x).tiers[1].time for x in (d, unlimited, no_latency)]
-    assert t[1] == t[2] < t[0]  # 256-byte KV rows of gpt-oss do not reach HBM4's peak with 32 requests per channel
+    step = decode_step(ZOO["gpt-oss-120b"], 65536, 16, BF16, QuestSparsity(1024))  # per-head pages of 2 KiB
+    t = [
+        evaluate_three_tier(step, Design("d", x, HW.peak_flops), writes=False).tiers[1].time
+        for x in (hbm, replace(hbm, outstanding=math.inf), replace(hbm, latency_s=0.0),
+                  replace(hbm, outstanding=math.inf, row_miss_k0=0.0))
+    ]
+    assert t[1] == t[2] <= t[0] and t[3] < t[1]
+    peak_only = sum(ld.read for ld in evaluate_three_tier(step, Design("d", hbm, HW.peak_flops), writes=False).loads) / hbm.read_bandwidth
+    assert t[3] == pytest.approx(peak_only)
 
 
 def test_effective_bandwidth_formula():
+    """Formula C of docs/phase3-ramulator.md: min(eta(g) P, N g / (L + g/P)), eta(g) = k / (k + k0)."""
     t = main_tier(BASELINE_HBM)
-    assert t.outstanding == 32 * 5 * QUEUE_DEPTH
-    g = 256
-    expected = min(t.read_bandwidth, t.outstanding * g / t.latency_s)
-    assert t.effective_bandwidth(t.read_bandwidth, g) == expected
-    assert t.effective_bandwidth(t.read_bandwidth, 2**20) == t.read_bandwidth
-    assert t.effective_bandwidth(t.read_bandwidth, g, 4) == 4 * expected
+    k0, stripe = ROW_LOCALITY["hbm3"]
+    assert t.outstanding == 32 * 5 * QUEUE_DEPTH and t.stripe_bytes == 5 * stripe and t.row_miss_k0 == k0
+    p = t.read_bandwidth
+    for g in (64, 256, 2048, 2**20):
+        k = max(1.0, g / t.stripe_bytes)
+        expected = min(k / (k + t.row_miss_k0) * p, t.outstanding * g / (t.latency_s + g / p))
+        assert t.effective_bandwidth(p, g) == pytest.approx(expected)
+        assert t.effective_bandwidth(p, g, 4) == pytest.approx(4 * expected)
+    assert t.effective_bandwidth(p, 2**30) == pytest.approx(p, rel=1e-4)  # very large reads reach the peak
+    assert t.efficiency(256) == pytest.approx(1 / (1 + t.row_miss_k0))  # one transaction per channel or fewer
+    assert on_chip_tier("sram", capacity=MiB).efficiency(64) == 1.0  # no row buffers on chip
+
+
+def test_row_miss_constants_match_the_ramulator_fit():
+    from kvroofline.memory.ramulator_check import APPLIES_TO, fit, load
+
+    points = load()
+    for standard, keys in APPLIES_TO.items():
+        k0 = fit(points, standard).k0
+        for key in keys:
+            assert ROW_LOCALITY[key][0] == pytest.approx(k0, abs=0.005)
+            assert ROW_LOCALITY[key][1] == fit(points, standard).stripe_bytes
+    assert capacity_tier("cxl-ddr5", 3).stripe_bytes == 3 * ROW_LOCALITY["cxl-ddr5"][1]
+    assert capacity_tier("ssd", 1).row_miss_k0 == 0
 
 
 def test_reads_round_up_to_the_access_size():
@@ -279,7 +304,8 @@ def test_cold_kv_offloads_only_what_does_not_fit():
     assert cold.tiers[2].read_bytes == pytest.approx(share * step.kv_traffic_bytes)
     moved = step.data_class(KV_GLOBAL).bytes_written  # the oldest token moves to tier 2 every step
     assert cold.tiers[2].write_bytes == pytest.approx(moved)
-    assert cold.tiers[2].time == pytest.approx((share * step.kv_traffic_bytes + moved) / 450e9)
+    # large blocks: the row-locality efficiency of LPDDR5X is within 1e-4 of 1
+    assert cold.tiers[2].time == pytest.approx((share * step.kv_traffic_bytes + moved) / 450e9, rel=1e-4)
     assert cold.tiers[1].stored_bytes == pytest.approx(192e9)
 
 

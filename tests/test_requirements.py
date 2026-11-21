@@ -42,13 +42,23 @@ def by_name(reqs):
 # Granularity and lifetime (plan, Section 4, item 1)
 
 
-def test_kv_granularity_is_a_row_or_a_page():
-    assert decode_step(LLAMA3_8B, 8192, 4).data_class(KV_GLOBAL).granularity_bytes == 2 * 128 * 2
-    assert decode_step(LLAMA3_8B, 8192, 4, page_tokens=16).data_class(KV_GLOBAL).granularity_bytes == 16 * 512
-    # Quest reads its own pages: 16 tokens of 2-bit KIVI at 2 + 32/32 bits per element
+def test_kv_granularity_follows_the_layout():
+    """Dense reads: a page of all KV heads of a layer per key or value block (or the whole layer cache unpaged);
+    Quest: a page of one head."""
+    block = 8 * 128 * 2  # Llama-3-8B: 8 KV heads x 128 x BF16, one token of one layer, keys or values
+    assert decode_step(LLAMA3_8B, 8192, 4).data_class(KV_GLOBAL).granularity_bytes == 8192 * block
+    assert decode_step(LLAMA3_8B, 8192, 4, page_tokens=16).data_class(KV_GLOBAL).granularity_bytes == 16 * block
+    assert decode_step(LLAMA3_8B, 8, 4, page_tokens=16).data_class(KV_GLOBAL).granularity_bytes == 8 * block
+    # Quest selects pages per head: 16 tokens of one head of 2-bit KIVI at 2 + 32/32 bits per element
     quest = decode_step(LLAMA3_8B, 8192, 4, INT2_KIVI, QuestSparsity(1024), page_tokens=64)
-    assert quest.data_class(KV_GLOBAL).granularity_bytes == 16 * 256 * 3 / 8
-    assert decode_step(ZOO["DeepSeek-V3"], 8192, 4).data_class(KV_LATENT).granularity_bytes == (512 + 64) * 2
+    assert quest.data_class(KV_GLOBAL).granularity_bytes == 16 * 128 * 3 / 8
+    latent = (512 + 64) * 2
+    assert decode_step(ZOO["DeepSeek-V3"], 8192, 4, page_tokens=64).data_class(KV_LATENT).granularity_bytes == 64 * latent
+    assert decode_step(ZOO["DeepSeek-V3"], 8192, 4, BF16, QuestSparsity(1024)).data_class(KV_LATENT).granularity_bytes == 16 * latent
+    # the window holds at most C_w tokens
+    w = decode_step(ZOO["gpt-oss-120b"], 65536, 1).data_class(KV_WINDOW)
+    g = next(x for x in ZOO["gpt-oss-120b"].layer_groups if x.window is not None)
+    assert w.granularity_bytes == g.window * g.n_kv_heads * g.head_dim * 2
 
 
 def test_other_granularities():
@@ -59,8 +69,9 @@ def test_other_granularities():
     assert s.data_class(WEIGHTS).granularity_bytes == m.d_model**2 * 2
     assert s.data_class(EXPERTS_ACTIVE).granularity_bytes == pytest.approx(m.moe.expert_params * 2 / (3 * m.n_layers))
     assert s.data_class(EXPERTS_INACTIVE).granularity_bytes == s.data_class(EXPERTS_ACTIVE).granularity_bytes
-    # every KV page and row is far smaller than a weight matrix
-    assert s.data_class(KV_GLOBAL).granularity_bytes < 1e-3 * s.data_class(WEIGHTS).granularity_bytes
+    # a Quest page of one head is far smaller than a weight matrix
+    sparse = decode_step(m, 8192, 4, BF16, QuestSparsity(1024))
+    assert sparse.data_class(KV_GLOBAL).granularity_bytes < 1e-3 * sparse.data_class(WEIGHTS).granularity_bytes
 
 
 def test_lifetimes():

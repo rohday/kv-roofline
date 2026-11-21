@@ -181,9 +181,12 @@ def render() -> str:
         "",
         "- **Read and write bandwidth:** R_c T/τ and W_c T/τ.",
         "- **Capacity:** F_c.",
-        "- **Granularity:** contiguous bytes per access. KV: one token of one layer and KV head (2 D_h s; with Quest, "
-        "its page of 16 tokens); latent: (d_c + d_r) s per token; recurrent state: the state of one request and layer; "
-        "weights: a d_model × d_model matrix; experts: one matrix of one expert in one layer.",
+        "- **Granularity:** contiguous bytes per access, from the memory layout (plan, Section 11, item 2). KV read "
+        "densely: keys and values in separate blocks holding a page of P tokens for all KV heads of a layer "
+        "(P H_kv D_h s), or the layer's whole cache without paging, as in the tables below; latent: (d_c + d_r) s per "
+        "token. With Quest: a page of one head (16 D_h s), since Quest selects pages per head. Recurrent state: the "
+        "state of one request and layer; weights: a d_model × d_model matrix; experts: one matrix of one expert in one "
+        "layer.",
         "- **Lifetime:** steps an entry must be held. Weights and experts: the deployment. Global KV and latent: the "
         "KV of the prompt is held for the whole decode, L_out/τ steps. Windowed KV: min(C_w, L_out)/τ steps. "
         "Recurrent state: one step.",
