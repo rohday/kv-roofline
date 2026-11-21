@@ -86,7 +86,7 @@ The closed forms of the three-tier model (`kvroofline/analysis/three_tier_forms.
 
 ```
 python scripts/closed_forms/report.py           # writes docs/phase3-closed-forms.md (generated: edit kvroofline/analysis/phase3.py)
-python -m kvroofline.dse.verify_phase3          # checks the Phase 3 closed forms against the three-tier model and the map driver against the Phase 2 maps (about 40 seconds); --check exits with status 1 on a failed check
+python -m kvroofline.dse.verify_phase3          # checks the Phase 3 closed forms against the three-tier model and the map driver against the Phase 2 maps (about 2 minutes); --check exits with status 1 on a failed check
 ```
 
 The three-tier sweep and regime maps of the reference models (on-chip technologies, HBM configurations, capacity tiers and placements; plan Section 7, items 3-4) run with:
