@@ -20,25 +20,25 @@ Weights and experts are written once, when the model is loaded, so their decode 
 
 ## Requirements per model (T = 50 tok/s, L_out = 1,024 tokens, BF16, dense reads)
 
-Operating points: one short request (C = 4,096, B = 1), a large batch (C = 8,192, B = 64) and a long context (C = 131,072, B = 4). Bandwidths scale linearly with T; writes per cell with T and Y.
+Operating points: one short request (C = 4,096, B = 1), a large batch (C = 8,192, B = 64) and a long context (C = 131,072, B = 4). Bandwidths scale linearly with T; writes per cell with T and Y. Each point is labelled with its regime on the chips that hold the model's BF16 weights: capacity-bound if weights, KV and state do not fit in their main memory (192 GB per chip), otherwise KV-traffic-bound if ρ = (K + 2S)/W_r ≥ 1 and weight-traffic-bound if not.
 
 ### Llama-3-8B
 
-C = 4,096, B = 1:
+C = 4,096, B = 1 (weight-traffic-bound, ρ = 0.033):
 
 | Class | Read (GB/s) | Write (GB/s) | Capacity (GB) | Granularity | Lifetime (steps) | Retention | Writes per cell |
 |---|---|---|---|---|---|---|---|
 | Dense and shared weights | 803 | 0 | 16.06 | 32 MiB | deployment | 5 yr | 0 |
 | Global KV | 26.84 | 0.006554 | 0.5369 | 8 MiB | 1,024 | 20.5 s | 1.93e6 |
 
-C = 8,192, B = 64:
+C = 8,192, B = 64 (KV-traffic-bound, ρ = 4.3):
 
 | Class | Read (GB/s) | Write (GB/s) | Capacity (GB) | Granularity | Lifetime (steps) | Retention | Writes per cell |
 |---|---|---|---|---|---|---|---|
 | Dense and shared weights | 803 | 0 | 16.06 | 32 MiB | deployment | 5 yr | 0 |
 | Global KV | 3,436.0 | 0.4194 | 68.72 | 16 MiB | 1,024 | 20.5 s | 9.63e5 |
 
-C = 1.31e5, B = 4:
+C = 1.31e5, B = 4 (KV-traffic-bound, ρ = 4.3):
 
 | Class | Read (GB/s) | Write (GB/s) | Capacity (GB) | Granularity | Lifetime (steps) | Retention | Writes per cell |
 |---|---|---|---|---|---|---|---|
@@ -47,21 +47,21 @@ C = 1.31e5, B = 4:
 
 ### Llama-3-70B
 
-C = 4,096, B = 1:
+C = 4,096, B = 1 (weight-traffic-bound, ρ = 0.0095):
 
 | Class | Read (GB/s) | Write (GB/s) | Capacity (GB) | Granularity | Lifetime (steps) | Retention | Writes per cell |
 |---|---|---|---|---|---|---|---|
 | Dense and shared weights | 7,060 | 0 | 141.2 | 128 MiB | deployment | 5 yr | 0 |
 | Global KV | 67.11 | 0.01638 | 1.342 | 8 MiB | 1,024 | 20.5 s | 1.93e6 |
 
-C = 8,192, B = 64:
+C = 8,192, B = 64 (capacity-bound on 1 chip):
 
 | Class | Read (GB/s) | Write (GB/s) | Capacity (GB) | Granularity | Lifetime (steps) | Retention | Writes per cell |
 |---|---|---|---|---|---|---|---|
 | Dense and shared weights | 7,060 | 0 | 141.2 | 128 MiB | deployment | 5 yr | 0 |
 | Global KV | 8,589.9 | 1.049 | 171.8 | 16 MiB | 1,024 | 20.5 s | 9.63e5 |
 
-C = 1.31e5, B = 4:
+C = 1.31e5, B = 4 (capacity-bound on 1 chip):
 
 | Class | Read (GB/s) | Write (GB/s) | Capacity (GB) | Granularity | Lifetime (steps) | Retention | Writes per cell |
 |---|---|---|---|---|---|---|---|
@@ -70,7 +70,7 @@ C = 1.31e5, B = 4:
 
 ### gpt-oss-120b
 
-C = 4,096, B = 1:
+C = 4,096, B = 1 (weight-traffic-bound, ρ = 0.014):
 
 | Class | Read (GB/s) | Write (GB/s) | Capacity (GB) | Granularity | Lifetime (steps) | Retention | Writes per cell |
 |---|---|---|---|---|---|---|---|
@@ -80,7 +80,7 @@ C = 4,096, B = 1:
 | Global KV | 7.55 | 0.001843 | 0.151 | 4 MiB | 1,024 | 20.5 s | 1.93e6 |
 | Windowed KV | 0.2359 | 0.001843 | 0.004719 | 128 KiB | 128 | 2.56 s | 6.16e7 |
 
-C = 8,192, B = 64:
+C = 8,192, B = 64 (weight-traffic-bound, ρ = 0.096):
 
 | Class | Read (GB/s) | Write (GB/s) | Capacity (GB) | Granularity | Lifetime (steps) | Retention | Writes per cell |
 |---|---|---|---|---|---|---|---|
@@ -90,7 +90,7 @@ C = 8,192, B = 64:
 | Global KV | 966.4 | 0.118 | 19.33 | 8 MiB | 1,024 | 20.5 s | 9.63e5 |
 | Windowed KV | 15.1 | 0.118 | 0.302 | 128 KiB | 128 | 2.56 s | 6.16e7 |
 
-C = 1.31e5, B = 4:
+C = 1.31e5, B = 4 (weight-traffic-bound, ρ = 0.61):
 
 | Class | Read (GB/s) | Write (GB/s) | Capacity (GB) | Granularity | Lifetime (steps) | Retention | Writes per cell |
 |---|---|---|---|---|---|---|---|
@@ -102,7 +102,7 @@ C = 1.31e5, B = 4:
 
 ### DeepSeek-V3
 
-C = 4,096, B = 1:
+C = 4,096, B = 1 (weight-traffic-bound, ρ = 0.0038):
 
 | Class | Read (GB/s) | Write (GB/s) | Capacity (GB) | Granularity | Lifetime (steps) | Retention | Writes per cell |
 |---|---|---|---|---|---|---|---|
@@ -111,7 +111,7 @@ C = 4,096, B = 1:
 | Inactive experts | 0 | 0 | 1,266.9 | 26.6 MiB | deployment | 5 yr | 0 |
 | MLA latent | 14.39 | 0.003514 | 0.2878 | 4.5 MiB | 1,024 | 20.5 s | 1.93e6 |
 
-C = 8,192, B = 64:
+C = 8,192, B = 64 (weight-traffic-bound, ρ = 0.031):
 
 | Class | Read (GB/s) | Write (GB/s) | Capacity (GB) | Granularity | Lifetime (steps) | Retention | Writes per cell |
 |---|---|---|---|---|---|---|---|
@@ -120,7 +120,7 @@ C = 8,192, B = 64:
 | Inactive experts | 0 | 0 | 171.4 | 26.6 MiB | deployment | 5 yr | 0 |
 | MLA latent | 1,842.1 | 0.2249 | 36.84 | 9 MiB | 1,024 | 20.5 s | 9.63e5 |
 
-C = 1.31e5, B = 4:
+C = 1.31e5, B = 4 (weight-traffic-bound, ρ = 0.19):
 
 | Class | Read (GB/s) | Write (GB/s) | Capacity (GB) | Granularity | Lifetime (steps) | Retention | Writes per cell |
 |---|---|---|---|---|---|---|---|
@@ -131,7 +131,7 @@ C = 1.31e5, B = 4:
 
 ### Qwen3-Next-80B-A3B
 
-C = 4,096, B = 1:
+C = 4,096, B = 1 (weight-traffic-bound, ρ = 0.023):
 
 | Class | Read (GB/s) | Write (GB/s) | Capacity (GB) | Granularity | Lifetime (steps) | Retention | Writes per cell |
 |---|---|---|---|---|---|---|---|
@@ -141,7 +141,7 @@ C = 4,096, B = 1:
 | Global KV | 5.033 | 0.001229 | 0.1007 | 4 MiB | 1,024 | 20.5 s | 1.93e6 |
 | Recurrent state | 1.976 | 1.976 | 0.03952 | 1.05 MiB | 1 | 20 ms | 7.89e9 |
 
-C = 8,192, B = 64:
+C = 8,192, B = 64 (weight-traffic-bound, ρ = 0.16):
 
 | Class | Read (GB/s) | Write (GB/s) | Capacity (GB) | Granularity | Lifetime (steps) | Retention | Writes per cell |
 |---|---|---|---|---|---|---|---|
@@ -151,7 +151,7 @@ C = 8,192, B = 64:
 | Global KV | 644.2 | 0.07864 | 12.88 | 8 MiB | 1,024 | 20.5 s | 9.63e5 |
 | Recurrent state | 126.5 | 126.5 | 2.529 | 1.05 MiB | 1 | 20 ms | 7.89e9 |
 
-C = 1.31e5, B = 4:
+C = 1.31e5, B = 4 (weight-traffic-bound, ρ = 0.8):
 
 | Class | Read (GB/s) | Write (GB/s) | Capacity (GB) | Granularity | Lifetime (steps) | Retention | Writes per cell |
 |---|---|---|---|---|---|---|---|
@@ -281,6 +281,18 @@ Endurance:
 - **Windowed KV**: fails on endurance: stt-mram, hbf, ssd, reram, pcm.
 - **MLA latent**: fails on endurance: stt-mram, hbf, ssd, reram, pcm.
 - **Recurrent state**: fails on endurance: stt-mram, hbf, ssd, reram, pcm.
+
+Device lifetime: the technologies that fail on endurance, per class, at 3, 5, 7 years (T = 50 tok/s, L_out = 1,024):
+
+- **Dense and shared weights**: none (every lifetime)
+- **Active experts**: none (every lifetime)
+- **Inactive experts**: none (every lifetime)
+- **Global KV**: stt-mram, hbf, ssd, reram, pcm (every lifetime)
+- **Windowed KV**: stt-mram, hbf, ssd, reram, pcm (every lifetime)
+- **MLA latent**: stt-mram, hbf, ssd, reram, pcm (every lifetime)
+- **Recurrent state**: stt-mram, hbf, ssd, reram, pcm (every lifetime)
+
+The same technologies fail at every lifetime: writes per cell scale linearly with Y (0.6× at 3 years, 1.4× at 7 years against 5), and no endurance margin crosses 1 within that range (the closest is STT-MRAM for KV, which fails by about 2× at 5 years and by 1.16× at 3 years), so the lifetime changes no conclusion.
 
 ## Fit on every measure, reference case (T = 50 tok/s, L_out = 1,024, Y = 5 years)
 

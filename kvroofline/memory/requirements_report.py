@@ -205,14 +205,18 @@ def render() -> str:
         f"## Requirements per model (T = {fmt(SPEED)} tok/s, L_out = {fmt(OUTPUT)} tokens, BF16, dense reads)",
         "",
         "Operating points: one short request (C = 4,096, B = 1), a large batch (C = 8,192, B = 64) and a long context "
-        "(C = 131,072, B = 4). Bandwidths scale linearly with T; writes per cell with T and Y.",
+        "(C = 131,072, B = 4). Bandwidths scale linearly with T; writes per cell with T and Y. Each point is labelled "
+        "with its regime on the chips that hold the model's BF16 weights: capacity-bound if weights, KV and state do not "
+        "fit in their main memory (192 GB per chip), otherwise KV-traffic-bound if ρ = (K + 2S)/W_r ≥ 1 and "
+        "weight-traffic-bound if not.",
         "",
     ]
     for model in REFERENCE_MODELS:
         out += [f"### {model}", ""]
         for context, batch in OPERATING_POINTS:
-            reqs = requirements(step_at(model, context, batch), SPEED)
-            out += [f"C = {fmt(context)}, B = {batch}:", ""] + requirement_table(reqs) + [""]
+            step = step_at(model, context, batch)
+            reqs = requirements(step, SPEED)
+            out += [f"C = {fmt(context)}, B = {batch} ({regime(model, step)}):", ""] + requirement_table(reqs) + [""]
 
     out += [
         "## Retention",
@@ -285,11 +289,41 @@ def render() -> str:
             "- *no wear*: no endurance limit; *fails*: the nominal endurance is below the writes.",
             "",
         ] + fit_matrix(worst, years) + ["", "Endurance:", ""] + survivors(worst, years) + [""]
+    out += lifetime_check()
 
     out += full_fit()
     out += trace_check()
     out += ["## Reading", ""] + reading() + [""]
     return "\n".join(out)
+
+
+def regime(model: str, step) -> str:
+    """Regime of `step` on the chips that hold the model's BF16 weights (see the section text)."""
+    n = fm.weight_chips(model)
+    if step.weight_capacity_bytes + step.state_footprint_bytes + step.kv_footprint_bytes > n * fm.MAIN_CAPACITY:
+        return f"capacity-bound on {n} chip{'s' if n > 1 else ''}"
+    rho = (step.kv_traffic_bytes + step.state_traffic_bytes) / step.weight_bytes
+    return f"{'KV' if rho >= 1 else 'weight'}-traffic-bound, ρ = {rho:.2g}"
+
+
+def lifetime_check() -> list[str]:
+    """The endurance failures at every device lifetime of the plan (reference speed and output length)."""
+    out = ["Device lifetime: the technologies that fail on endurance, per class, at "
+           + ", ".join(f"{fmt(y)}" for y in DEVICE_LIFETIMES_YEARS) + f" years (T = {fmt(SPEED)} tok/s, L_out = {fmt(OUTPUT)}):", ""]
+    by_year = {}
+    for y in DEVICE_LIFETIMES_YEARS:
+        worst = worst_requirements(SPEED, OUTPUT, y)
+        by_year[y] = {n: tuple(t.key for t in TECHNOLOGIES if fit(t, r, y).endurance_margin < 1) for n, r in worst.items()}
+    same = all(by_year[y] == by_year[DEVICE_LIFETIMES_YEARS[0]] for y in DEVICE_LIFETIMES_YEARS)
+    for name in by_year[DEVICE_LIFETIMES_YEARS[0]]:
+        cells = [", ".join(by_year[y][name]) or "none" for y in DEVICE_LIFETIMES_YEARS]
+        out.append(f"- **{CLASS_TITLES[name]}**: " + ("; ".join(f"{fmt(y)} yr: {c}" for y, c in zip(DEVICE_LIFETIMES_YEARS, cells))
+                                                     if not same else f"{cells[0]} (every lifetime)"))
+    out += ["", "The same technologies fail at every lifetime: writes per cell scale linearly with Y (0.6× at 3 years, 1.4× at "
+            "7 years against 5), and no endurance margin crosses 1 within that range (the closest is STT-MRAM for KV, which fails by about 2× at 5 years and by "
+            "1.16× at 3 years), so the lifetime changes no conclusion." if same else
+            "The lifetime changes which technologies survive for the classes listed with different entries.", ""]
+    return out
 
 
 def trace_check() -> list[str]:
