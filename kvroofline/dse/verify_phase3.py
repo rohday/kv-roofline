@@ -27,6 +27,10 @@ Ramulator, is `docs/phase3-ramulator.md`):
                          tier reaches 50 % and 90 % of its peak, the on-chip capacity for a gain of 1.2 and the largest gain
                          over context, the hot-KV share for a gain of 1.2, the capacity wall with a tier 2, and the
                          refresh decision of gain cells against L_out t / tau <= retention
+    maps (7, step 6)     the map driver of `kvroofline.dse.phase3` with the Phase 2 accounting, designs and classes
+                         against the maps of `kvroofline.dse.phase2`, cell by cell (winner, binding limit, designs,
+                         metrics), for the reference models among `--models`; and its selector against the reference
+                         selection of `kvroofline.dse.select` on Phase 3 workloads with every class
 """
 
 from __future__ import annotations
@@ -386,6 +390,81 @@ def independent(models: list[str]) -> list[Check]:
 # --- report ----------------------------------------------------------------------------------------------------------
 
 
+MAP_CONTEXTS = (8192, 131072, 262144)
+MAP_BATCHES = (1, 64, 256)
+
+
+def _same_design(a: dict | None, b: dict | None) -> bool:
+    if (a is None) != (b is None):
+        return False
+    if a is None:
+        return True
+    keys = ("kv_format", "sparsity_budget", "sram_mib", "hbm_generation", "hbm_stacks", "interventions", "limiter",
+            "energy_dominant", "feasible")
+    nums = ("throughput", "energy_per_token_mj", "added_area_mm2", "area_charged_mm2", "power_w")
+    return all(a[k] == b[k] for k in keys) and all(rel(a[k], b[k]) <= TOL for k in nums)
+
+
+def map_checks(models: list[str]) -> list[Check]:
+    from kvroofline.dse import phase2 as p2, phase3 as p3
+    from kvroofline.dse.maps import Constraints, Selection
+    from kvroofline.dse.select import RANKINGS, best_under_budget, rank_key
+
+    names = [m for m in models if m in p3.REFERENCE] or [p3.REFERENCE[0]]
+    sels = tuple(Selection(r, q) for r in RANKINGS for q in (False, True))
+    legacy = replace(p3.Phase3Grid(legacy=True), contexts=MAP_CONTEXTS, batches=MAP_BATCHES)
+    new = p3.run_maps(tuple(names), sels, legacy, log=lambda *_: None)
+    total = bad = 0
+    for name in names:
+        old = p2.model_maps(ZOO[name], sels, replace(p2.PHASE2_GRID, contexts=MAP_CONTEXTS, batches=MAP_BATCHES))
+        for (set_name, chips), by_sel in old.items():
+            for s, m in by_sel.items():
+                m3 = new[name].maps[(set_name, chips, "all")][s]
+                for k, c in m.cells.items():
+                    d = m3.cells[k]
+                    total += 1
+                    fields = lambda x: (x.winner, x.reason, x.binding, x.needed_to_fit, x.lifting_reaches_target, x.label())  # noqa: E731
+                    if fields(c) != fields(d) or not all(_same_design(a, b) for a, b in
+                                                          ((c.design, d.design), (c.combined, d.combined), (c.baseline, d.baseline))):
+                        bad += 1
+    out = [Check("maps", "the Phase 3 driver with the Phase 2 accounting reproduces the Phase 2 maps", bad == 0 and total > 0,
+                 f"{total - bad} of {total} cells identical ({', '.join(names)}; 3 constraint sets, 3 rankings, both ranges)")]
+
+    # the selector against brute force with kvroofline.dse.select on Phase 3 workloads
+    grid = p3.Phase3Grid()
+    picks = bad = 0
+    for name, c, b in (("Llama-3-8B", 65536, 16), ("Qwen3-30B-A3B", 262144, 64), ("DeepSeek-V3", 32768, 16)):
+        if name not in names:
+            continue
+        rows = p3.sweep_workload3(ZOO[name], c, b, grid)
+        table = p3._Table(rows)
+        base = p3.baseline_row(ZOO[name], c, b, grid)
+        for set_name, gens in p2.CONSTRAINT_SETS.items():
+            for budget in (100.0, float("inf")):
+                cons = Constraints(area_budget_mm2=budget, hbm_generations=gens)
+                w = p3._Workload3(ZOO[name], c, b, cons, grid, p3.CLASSES3, table, base)
+                allowed = [r for r in rows if r["hbm_generation"] in gens and r["stacks_used"] <= cons.max_stacks
+                           and (not r["downgrade"] or r["hbm_bw_tbs"] < BASELINE.hbm_bandwidth / 1e12)]
+                for s in sels:
+                    got = w.pick(cons, s)
+                    ref = {k: best_under_budget(allowed, budget, (k,), cons.admits_below_baseline, s.ranking, s.published_range)
+                           for k in p3.CLASSES3}
+                    combined = best_under_budget(allowed, budget, p3.CLASSES3, cons.admits_below_baseline, s.ranking, s.published_range)
+                    singles = {k: r for k, r in ref.items() if r is not None}
+                    if singles:
+                        win = max(singles, key=lambda k: rank_key(singles[k], s.ranking))
+                        want = ("baseline" if singles[win]["interventions"] == "none" else win, singles[win], combined)
+                    else:
+                        want = None if combined is None else ("combined", combined, combined)
+                    picks += 1
+                    if (got is None) != (want is None) or (got is not None and (got[0] != want[0] or got[1] is not want[1] or got[2] is not want[2])):
+                        bad += 1
+    if picks:
+        out.append(Check("maps", "the Phase 3 selector against the reference selection, every class", bad == 0,
+                         f"{picks - bad} of {picks} selections identical (3 workloads, 3 constraint sets, area 100 mm² and unlimited)"))
+    return out
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--models", nargs="+", default=list(PHASE2_MODELS), choices=PHASE2_MODELS, metavar="MODEL")
@@ -393,7 +472,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     checks = limiting_cases(args.models)
     tr_checks, corr_lines = transcription(args.models)
-    checks += tr_checks + independent(args.models)
+    checks += tr_checks + independent(args.models) + map_checks(args.models)
     section = None
     for c in checks:
         if c.section != section:
