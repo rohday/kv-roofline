@@ -282,6 +282,81 @@ Endurance:
 - **MLA latent**: fails on endurance: stt-mram, hbf, ssd, reram, pcm.
 - **Recurrent state**: fails on endurance: stt-mram, hbf, ssd, reram, pcm.
 
+## Fit on every measure, reference case (T = 50 tok/s, L_out = 1,024, Y = 5 years)
+
+Per class, the most demanding requirement over the reference models and operating points on each measure, per chip: the system requirement divided by the smallest chip count that holds the model's BF16 weights (`kvroofline/memory/fit_matrix.py`). Each technology is one tier per chip in the largest configuration of the Phase 3 maps, with ECC: sram 100 mm², sram-3d 100 mm², edram-si 100 mm², edram-os 100 mm², stt-mram 100 mm², sot-mram 100 mm², hbm3 6 stacks, hbm3e 6 stacks, hbm4 6 stacks, lpddr5x 32 packages, cxl-ddr5 8 expanders, hbf 2 stacks, ssd 4 drives, pcm 1 DIMM; reram has no bandwidth or capacity values. Bandwidths assume the class alone is served by the tier at the speed target; dense KV is read in 16-token pages.
+
+| Class | Read bandwidth | Write bandwidth | Capacity | Smallest access | Retention | Writes per cell |
+|---|---|---|---|---|---|---|
+| Dense and shared weights | 7,060 GB/s | 0 GB/s | 141.2 GB | 8 MiB | 5 yr | 0 |
+| Global KV | 8,589.9 GB/s | 1.049 GB/s | 171.8 GB | 16 KiB | 20.5 s | 1.93e6 |
+| Active experts | 7,102.4 GB/s | 0 GB/s | 142.0 GB | 2 MiB | 5 yr | 0 |
+| Inactive experts | 0 GB/s | 0 GB/s | 158.4 GB | 2 MiB | 5 yr | 0 |
+| Windowed KV | 7.55 GB/s | 0.05898 GB/s | 0.151 GB | 16 KiB | 2.56 s | 6.16e7 |
+| MLA latent | 230.3 GB/s | 0.02811 GB/s | 4.605 GB | 18 KiB | 20.5 s | 1.93e6 |
+| Recurrent state | 126.5 GB/s | 126.5 GB/s | 2.529 GB | 1.05 MiB | 20 ms | 7.89e9 |
+
+Measures that fail (read and write bandwidth, capacity, granularity below 90 % of peak, endurance); 'BER?' marks a raw bit-error rate inside the tolerated range, which passes or fails with the tolerance Phase 4 measures; '—' passes every measure. Retention never fails on its own: a shorter retention costs refresh energy (DRAM, gain cells) or rewrites, which count in the endurance.
+
+| Class | sram | sram-3d | edram-si | edram-os | stt-mram | sot-mram | hbm3 | hbm3e | hbm4 | lpddr5x | cxl-ddr5 | hbf | ssd | reram | pcm |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Dense and shared weights | read, capacity | read, capacity | read, capacity | read, capacity | read, capacity, BER? | read, capacity, BER? | read | read | — | read | read | read | read | no values | read, BER? |
+| Global KV | read, capacity | read, capacity | read, capacity | read, capacity | read, capacity, endurance, BER? | read, capacity, BER? | read, granularity | read, granularity | granularity | read, granularity | read | read, endurance | read, endurance | no values; endurance | read, endurance, BER? |
+| Active experts | read, capacity | read, capacity | read, capacity | read, capacity | read, capacity, BER? | read, capacity, BER? | read | read | — | read | read | read | read | no values | read, BER? |
+| Inactive experts | capacity | capacity | capacity | capacity | capacity, BER? | capacity, BER? | — | — | — | — | — | — | — | no values | BER? |
+| Windowed KV | — | capacity | capacity | — | endurance, BER? | capacity, BER? | granularity | granularity | granularity | granularity | — | endurance | endurance | no values; endurance | read, endurance, BER? |
+| MLA latent | capacity | capacity | capacity | capacity | capacity, endurance, BER? | capacity, BER? | granularity | granularity | granularity | granularity | — | endurance | read, endurance | no values; endurance | read, endurance, BER? |
+| Recurrent state | capacity | capacity | capacity | capacity | write, capacity, endurance, BER? | capacity, BER? | — | — | — | — | — | write, endurance | read, write, endurance | no values; endurance | read, write, endurance, BER? |
+
+Read-bandwidth margin:
+
+| Class | sram | sram-3d | edram-si | edram-os | stt-mram | sot-mram | hbm3 | hbm3e | hbm4 | lpddr5x | cxl-ddr5 | hbf | ssd | reram | pcm |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Dense and shared weights | fails 0.6925× | fails 0.918× | fails 0.6925× | fails 0.2077× | fails 0.1578× | fails 0.3156× | fails 0.5694× | fails 0.8499× | 1.7× | fails 0.06374× | fails 0.05892× | fails 0.464× | fails 0.007932× | no value | fails 0.001055× |
+| Global KV | fails 0.5691× | fails 0.7545× | fails 0.5691× | fails 0.1707× | fails 0.1297× | fails 0.2594× | fails 0.468× | fails 0.6985× | 1.397× | fails 0.05239× | fails 0.04843× | fails 0.3814× | fails 0.006519× | no value | fails 0.000867× |
+| Active experts | fails 0.6883× | fails 0.9125× | fails 0.6883× | fails 0.2065× | fails 0.1568× | fails 0.3137× | fails 0.566× | fails 0.8448× | 1.69× | fails 0.06336× | fails 0.05857× | fails 0.4613× | fails 0.007885× | no value | fails 0.001049× |
+| Inactive experts | no need | no need | no need | no need | no need | no need | no need | no need | no need | no need | no need | no need | no need | no value | no need |
+| Windowed KV | 647.6× | 858.4× | 647.6× | 194.3× | 147.5× | 295.1× | 532.5× | 794.7× | 1,589.5× | 59.6× | 55.1× | 433.9× | 7.417× | no value | fails 0.9868× |
+| MLA latent | 21.23× | 28.15× | 21.23× | 6.369× | 4.838× | 9.675× | 17.46× | 26.06× | 52.11× | 1.954× | 1.807× | 14.23× | fails 0.2432× | no value | fails 0.03235× |
+| Recurrent state | 38.66× | 51.25× | 38.66× | 11.6× | 8.809× | 17.62× | 31.79× | 47.45× | 94.89× | 3.558× | 3.29× | 25.91× | fails 0.4428× | no value | fails 0.05891× |
+
+Capacity margin:
+
+| Class | sram | sram-3d | edram-si | edram-os | stt-mram | sot-mram | hbm3 | hbm3e | hbm4 | lpddr5x | cxl-ddr5 | hbf | ssd | reram | pcm |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Dense and shared weights | fails 0.001834× | fails 0.000939× | fails 0.000937× | fails 0.005501× | fails 0.001361× | fails 0.000681× | 1.36× | 1.36× | 1.36× | 3.626× | 7.252× | 7.252× | 435.1× | no value | 3.626× |
+| Global KV | fails 0.001507× | fails 0.000772× | fails 0.00077× | fails 0.004521× | fails 0.001119× | fails 0.000559× | 1.118× | 1.118× | 1.118× | 2.98× | 5.96× | 5.96× | 357.6× | no value | 2.98× |
+| Active experts | fails 0.001823× | fails 0.000933× | fails 0.000931× | fails 0.005468× | fails 0.001353× | fails 0.000677× | 1.352× | 1.352× | 1.352× | 3.604× | 7.209× | 7.209× | 432.5× | no value | 3.604× |
+| Inactive experts | fails 0.001635× | fails 0.000837× | fails 0.000835× | fails 0.004905× | fails 0.001214× | fails 0.000607× | 1.212× | 1.212× | 1.212× | 3.233× | 6.466× | 6.466× | 388.0× | no value | 3.233× |
+| Windowed KV | 1.715× | fails 0.8782× | fails 0.876× | 5.144× | 1.273× | fails 0.6364× | 1,271.6× | 1,271.6× | 1,271.6× | 3,390.8× | 6,781.7× | 6,781.7× | 4.07e5× | no value | 3,390.8× |
+| MLA latent | fails 0.05622× | fails 0.02879× | fails 0.02872× | fails 0.1687× | fails 0.04173× | fails 0.02087× | 41.69× | 41.69× | 41.69× | 111.2× | 222.4× | 222.4× | 13,341.0× | no value | 111.2× |
+| Recurrent state | fails 0.1024× | fails 0.05243× | fails 0.0523× | fails 0.3071× | fails 0.07599× | fails 0.038× | 75.91× | 75.91× | 75.91× | 202.4× | 404.9× | 404.9× | 24,292.6× | no value | 202.4× |
+
+Share of the tier's peak reached at the class's smallest access (fails below 90 %):
+
+| Class | sram | sram-3d | edram-si | edram-os | stt-mram | sot-mram | hbm3 | hbm3e | hbm4 | lpddr5x | cxl-ddr5 | hbf | ssd | reram | pcm |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Dense and shared weights | 100 % | 100 % | 100 % | 100 % | 100 % | 100 % | 100 % | 100 % | 100 % | 100 % | 100 % | 100 % | 100 % | no value | 100 % |
+| Global KV | 100 % | 100 % | 100 % | 100 % | 100 % | 100 % | fails 74 % | fails 74 % | fails 62 % | fails 74 % | 100 % | 100 % | 100 % | no value | 100 % |
+| Active experts | 100 % | 100 % | 100 % | 100 % | 100 % | 100 % | 100 % | 100 % | 100 % | 100 % | 100 % | 100 % | 100 % | no value | 100 % |
+| Inactive experts | 100 % | 100 % | 100 % | 100 % | 100 % | 100 % | 100 % | 100 % | 100 % | 100 % | 100 % | 100 % | 100 % | no value | 100 % |
+| Windowed KV | 100 % | 100 % | 100 % | 100 % | 100 % | 100 % | fails 74 % | fails 74 % | fails 62 % | fails 74 % | 100 % | 100 % | 100 % | no value | 100 % |
+| MLA latent | 100 % | 100 % | 100 % | 100 % | 100 % | 100 % | fails 76 % | fails 76 % | fails 65 % | fails 76 % | 100 % | 100 % | 100 % | no value | 100 % |
+| Recurrent state | 100 % | 100 % | 100 % | 100 % | 100 % | 100 % | 99 % | 99 % | 99 % | 99 % | 100 % | 100 % | 100 % | no value | 100 % |
+
+Error rate: raw bit-error rate stt-mram 1e-8; sot-mram 1e-6; hbf 0.001; ssd 0.001; pcm 1e-8 against 1e-15 to 1e-6 tolerated after ECC. NAND flash (high-bandwidth flash, SSD) is above the range and relies on its controller's ECC, part of the product's data figures; the MRAMs and PCM fall inside it, so whether they need more than their standard ECC is a Phase 4 result. The other technologies give no raw rate and are taken as passing with their standard ECC.
+
+## Output lengths against the Azure traces
+
+The Azure LLM inference traces of 2023 (`data/azure_traces/`, CC-BY 4.0; Patel et al., Splitwise, ISCA 2024; `kvroofline/workload/request_trace.py`): every request of a code-completion and a conversation service over one hour (16 November 2023, 18:15 to 19:14). Share of requests with at most each output length of the grid:
+
+| Service | Requests | Generated tokens: median | 90th pct | 99th pct | max | ≤ 256 | ≤ 1,024 | ≤ 4,096 | ≤ 16,384 | Context tokens: median | 99th pct | max |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| code | 8,819 | 13 | 55 | 252 | 1,899 | 99.06 % | 99.98 % | 100.00 % | 100.00 % | 1,469 | 7,436 | 7,437 |
+| conversation | 19,366 | 129 | 424 | 601 | 1,000 | 66.28 % | 100.00 % | 100.00 % | 100.00 % | 1,020 | 4,142 | 14,050 |
+
+The longest traced request generates 1,899 tokens; the reference output length (1,024 tokens) covers all but 2 of the 28,185 requests, and the grid's lowest value (256) covers most; 4,096 and 16,384 lie beyond these 2023 services and stand for long-output (reasoning) workloads, as stress cases. The output length sets only the KV lifetime, so the retention requirement and the refresh of gain cells: shorter outputs make retention easier, and the Phase 3 maps do not change between 256 and 16,384 tokens (`docs/phase3-maps.md`, sensitivity). The traced contexts are short too (99 % below 7,436 tokens); the long-context cells of the maps describe other workloads (long documents, agents, retrieval), for which no public trace with lengths was used.
+
 ## Reading
 
 - **KV is written about once per request per cell.** N_w = Y T/(τ C): at 50 tok/s over 5 years, 1.93e6 writes per cell at C = 4,096 and 60,191.3 at C = 131,072. With finite endurance, KV from 4K tokens fits in: Gain-cell eDRAM (oxide semiconductor, IGZO), SOT-MRAM; only at longer contexts (up to 128K): STT-MRAM, High-bandwidth flash (HBF), ReRAM, PCM (Optane-class); not even at 128K: NAND SSD (PCIe 5.0, TLC). STT-MRAM needs C ≥ 7,890 at its nominal endurance and 78,894 at its low endurance.

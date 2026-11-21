@@ -21,6 +21,7 @@ from kvroofline.memory.requirements import (
     kv_min_context,
     requirements,
 )
+from kvroofline.memory import fit_matrix as fm
 from kvroofline.memory.technologies import TECHNOLOGIES, YEAR_S
 from kvroofline.memory.technology_report import cell, fmt, fmt_time
 from kvroofline.workload import BF16, INT2_KIVI, KVFormat, decode_step
@@ -285,8 +286,111 @@ def render() -> str:
             "",
         ] + fit_matrix(worst, years) + ["", "Endurance:", ""] + survivors(worst, years) + [""]
 
+    out += full_fit()
+    out += trace_check()
     out += ["## Reading", ""] + reading() + [""]
     return "\n".join(out)
+
+
+def trace_check() -> list[str]:
+    """Section 'Output lengths against the Azure traces' (plan, Sections 2.3 and 10)."""
+    from kvroofline.workload import request_trace as rt
+
+    head = ["Service", "Requests", "Generated tokens: median", "90th pct", "99th pct", "max"] + [
+        f"≤ {fmt(L)}" for L in OUTPUT_LENGTHS] + ["Context tokens: median", "99th pct", "max"]
+    out = ["## Output lengths against the Azure traces", "",
+           "The Azure LLM inference traces of 2023 (`data/azure_traces/`, CC-BY 4.0; Patel et al., Splitwise, ISCA 2024; "
+           "`kvroofline/workload/request_trace.py`): every request of a code-completion and a conversation service over "
+           "one hour (16 November 2023, 18:15 to 19:14). Share of requests with at most each output length of the grid:", "",
+           "| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
+    traces = [rt.load(s) for s in rt.SERVICES]
+    for t in traces:
+        g, c = t.generated_tokens, t.context_tokens
+        out.append(f"| {t.service} | {fmt(len(t))} | " + " | ".join(fmt(rt.quantile(g, q)) for q in (0.5, 0.9, 0.99, 1.0))
+                   + " | " + " | ".join(f"{100 * rt.share_at_most(g, L):.2f} %" for L in OUTPUT_LENGTHS)
+                   + f" | {fmt(rt.quantile(c, 0.5))} | {fmt(rt.quantile(c, 0.99))} | {fmt(max(c))} |")
+    longest = max(max(t.generated_tokens) for t in traces)
+    total = sum(len(t) for t in traces)
+    above = sum(1 for t in traces for x in t.generated_tokens if x > OUTPUT)
+    out += ["", f"The longest traced request generates {fmt(longest)} tokens; the reference output length "
+            f"({fmt(OUTPUT)} tokens) covers all but {above} of the {fmt(total)} requests, and the grid's lowest value (256) "
+            "covers most; 4,096 and 16,384 lie "
+            "beyond these 2023 services and stand for long-output (reasoning) workloads, as stress cases. The output length "
+            "sets only the KV lifetime, so the retention requirement and the refresh of gain cells: shorter outputs make "
+            "retention easier, and the Phase 3 maps do not change between 256 and 16,384 tokens (`docs/phase3-maps.md`, "
+            "sensitivity). The traced contexts are short too (99 % below "
+            f"{fmt(max(rt.quantile(t.context_tokens, 0.99) for t in traces))} tokens); the long-context cells of the maps "
+            "describe other workloads (long documents, agents, retrieval), for which no public trace with lengths was used.", ""]
+    return out
+
+
+def _margin_text(c) -> str:
+    if c.margin is None:
+        return c.text or "—"
+    if math.isinf(c.margin):
+        return "no need"
+    return ("fails " if c.passed is False else "") + f"{fmt(c.margin)}×"
+
+
+def full_fit() -> list[str]:
+    """Section 'Fit on every measure' (plan, Section 7, item 2), reference case."""
+    worst, cells = fm.matrix(REFERENCE_MODELS, OPERATING_POINTS, SPEED, OUTPUT, DEVICE_LIFETIME_YEARS)
+    techs = TECHNOLOGIES
+    head = ["Class"] + [t.key for t in techs]
+    sep = "|" + "---|" * len(head)
+    out = [
+        f"## Fit on every measure, reference case (T = {fmt(SPEED)} tok/s, L_out = {fmt(OUTPUT)}, Y = {fmt(DEVICE_LIFETIME_YEARS)} years)",
+        "",
+        "Per class, the most demanding requirement over the reference models and operating points on each measure, per "
+        "chip: the system requirement divided by the smallest chip count that holds the model's BF16 weights "
+        "(`kvroofline/memory/fit_matrix.py`). Each technology is one tier per chip in the largest configuration of the "
+        "Phase 3 maps, with ECC: "
+        + ", ".join(f"{t.key} {fm.tier(t)[1]}" for t in techs if fm.tier(t)[0] is not None)
+        + "; reram has no bandwidth or capacity values. Bandwidths assume the class alone is served by the tier at the "
+        "speed target; dense KV is read in 16-token pages.",
+        "",
+        "| Class | Read bandwidth | Write bandwidth | Capacity | Smallest access | Retention | Writes per cell |",
+        "|---|---|---|---|---|---|---|",
+    ]
+    for name, w in worst.items():
+        out.append(f"| {CLASS_TITLES[name]} | {fmt(w.read / GB)} GB/s | {fmt(w.write / GB)} GB/s | {fmt(w.capacity / GB)} GB | "
+                   f"{fmt_bytes(w.granularity)} | {fmt_retention(w.retention_req.retention_s)} | {fmt(w.endurance_req.writes_per_cell)} |")
+    out += ["", "Measures that fail (read and write bandwidth, capacity, granularity below 90 % of peak, endurance); "
+            "'BER?' marks a raw bit-error rate inside the tolerated range, which passes or fails with the tolerance "
+            "Phase 4 measures; '—' passes every measure. Retention never fails on its own: a shorter retention costs "
+            "refresh energy (DRAM, gain cells) or rewrites, which count in the endurance.", "", "| " + " | ".join(head) + " |", sep]
+    short = {fm.READ: "read", fm.WRITE: "write", fm.CAPACITY: "capacity", fm.GRANULARITY: "granularity", fm.ENDURANCE: "endurance"}
+    for name in worst:
+        row = []
+        for t in techs:
+            c = cells[(name, t.key)]
+            failed = [short[m] for m in short if c[m].passed is False]
+            if c[fm.ERRORS].passed is None:
+                failed.append("BER?")
+            text = ", ".join(failed) or "—"
+            if c[fm.READ].passed is None:  # no bandwidth or capacity values
+                text = "no values" + ("; " + text if failed else "")
+            row.append(text)
+        out.append(f"| {CLASS_TITLES[name]} | " + " | ".join(row) + " |")
+    for measure, title in ((fm.READ, "Read-bandwidth margin"), (fm.CAPACITY, "Capacity margin"),
+                           (fm.GRANULARITY, "Share of the tier's peak reached at the class's smallest access (fails below 90 %)")):
+        out += ["", f"{title}:", "", "| " + " | ".join(head) + " |", sep]
+        for name in worst:
+            vals = []
+            for t in techs:
+                c = cells[(name, t.key)][measure]
+                if measure == fm.GRANULARITY and c.margin is not None:
+                    vals.append(("fails " if not c.passed else "") + f"{100 * c.margin:.0f} %")
+                else:
+                    vals.append(_margin_text(c))
+            out.append(f"| {CLASS_TITLES[name]} | " + " | ".join(vals) + " |")
+    ber = [t for t in techs if t.bit_error_rate is not None]
+    out += ["", "Error rate: raw bit-error rate " + "; ".join(f"{t.key} {fmt(t.bit_error_rate.nominal)}" for t in ber)
+            + f" against {fmt(TOLERATED_BER[0])} to {fmt(TOLERATED_BER[1])} tolerated after ECC. NAND flash (high-bandwidth "
+            "flash, SSD) is above the range and relies on its controller's ECC, part of the product's data figures; the "
+            "MRAMs and PCM fall inside it, so whether they need more than their standard ECC is a Phase 4 result. The other "
+            "technologies give no raw rate and are taken as passing with their standard ECC.", ""]
+    return out
 
 
 def window_writes(model: str, speed: float) -> float:
