@@ -2,7 +2,7 @@
 
 Project context and status: [`MAIN.md`](../MAIN.md). Previous phase: [`phase3-plan.md`](phase3-plan.md), results in Section 4.10 of [`results.md`](../results.md).
 
-Status: **Agreed** (2026-11-21), revised the same day: the DGX Spark is the only measurement device (Ada as fallback), Qwen3-Next-80B-A3B is dropped and Qwen3-30B-A3B is optional. All scope decisions are listed in Section 10; questions that arise during implementation are added to Section 11.
+Status: **Agreed** (2026-11-21), revised the same day: the DGX Spark is the only measurement device (Ada as fallback), Qwen3-Next-80B-A3B is dropped and Qwen3-30B-A3B is optional. **Pending:** how much is measured ourselves at all (literature only, hybrid or full; Section 10). All scope decisions are listed in Section 10; questions that arise during implementation are added to Section 11.
 
 ## 1. Purpose
 
@@ -175,6 +175,24 @@ Revised by Joanna on 2026-11-21, after the plan was agreed (these replace the Ha
 | Models | Qwen3-Next-80B-A3B dropped; Qwen3-30B-A3B optional; Llama-3.2-1B and Llama-3-8B the core, DeepSeek-V2-Lite recommended after them | Spark time is limited (long runs of another project already take 2–3 hours at about 70 GB each); the hybrid reference model stays analytical |
 | Devices | One device for all runs, for continuity (one environment, one Claude Code session over SSH) | Two devices were a cross-check, not a requirement of the fit; the published H100 and A100 numbers remain as the second estimate |
 
+**Pending (raised 2026-11-21, Joanna to decide): how much to measure ourselves.** Phase 4 goes beyond the problem statement, and Phases 0 to 3 stand without it; running models only makes the model's inputs more trustworthy. Until this is decided, no software is installed on the Spark.
+
+| Measurement | From published work | Own run needed |
+|---|---|---|
+| Decode efficiency η | Mostly: published H100 and A100 decode timings, on the baseline's own class of hardware, but with few points per regime and no control over the grid | vLLM on the Spark (the hardest setup) |
+| Energy split | Partly: published power measurements of H100 inference | vLLM on the Spark, whose power reading most likely excludes the memory (Section 2.2) |
+| Attention concentration | Partly: Quest and attention-sink papers report the attention mass captured by a token budget, but not per head in the model's format | Hugging Face only; cheap on a 1B model |
+| Quest page overlap between steps | Essentially nothing published that we know of | Hugging Face only; cheap |
+| KV bit-error tolerance | General bit-flip studies of neural networks, little on KV specifically | Hugging Face only; cheap |
+
+| Option | What runs | Time | What is lost |
+|---|---|---|---|
+| 1. Literature only | Nothing; η and energy from published numbers, attention and error tolerance from published results with wide ranges | About 1 week | The page-overlap question goes unanswered; the error tolerance rests on weak sources |
+| 2. Hybrid (recommended) | η and energy from published H100 and A100 data; attention, overlap and error tolerance measured in Hugging Face on Llama-3.2-1B (PyTorch and transformers, no vLLM; about 10 GPU hours, on the local RTX 3050 up to about 8K context or briefly on the Spark for longer contexts) | About 1–1.5 weeks | No own timing runs, so no held-out check of η; the compute-bound regime may have few published points (short Spark runs only for a regime with too few points). First step: count the usable published points (batch, context and step time all stated) |
+| 3. Full revised plan | Everything in Sections 2 to 7 on the Spark with vLLM | About 2–3 weeks | Nothing; costs the vLLM installation on the GB10, exclusive Spark time for the timing runs and Llama-3-8B |
+
+The recommendation keeps the three measurements only an own run can give (overlap, attention in the model's format, error tolerance) and drops what costs most time and risk, while taking η from the baseline-class hardware instead of one unrelated device. Sections 2 to 9 describe option 3 until this is decided; they are rewritten for the chosen option.
+
 ## 11. Open questions
 
 Questions found during implementation are added here.
@@ -182,6 +200,7 @@ Questions found during implementation are added here.
 1. **Which single device** (2026-11-21). Options: the DGX Spark or Ada's RTX 2080 Ti nodes. **Chosen: the DGX Spark**, with Ada as fallback. On the Spark every model fits on one GPU, so every point enters the η fit (on Ada, Llama-3-8B needs 2–4 GPUs with tensor parallelism and would be a check only, and DeepSeek-V2-Lite and Qwen3-30B-A3B would not run); runs start directly, with no queue, which suits a Claude Code session; BF16 and current kernels are supported (Turing has no BF16 and no FlashAttention 2). What is lost: Ada's board power includes its GDDR6, while the Spark's GPU reading most likely excludes the LPDDR5X (Section 2.2), so the memory side of the energy split is weaker; and timing runs must wait for the shared Spark to be free.
 2. **Calibrated η from one device** (2026-11-21). Options: the Spark's η with the published values as a check only; the mean of the Spark's η and the published values; the Spark's η with low and high values covering both its fit uncertainty and the published values. **Chosen: the last**, which keeps the measured value as the centre and shows the device dependence as uncertainty instead of hiding it. The published papers give few points, so averaging with them would weight a handful of points like a full grid.
 3. **Order of the models** (2026-11-21). Llama-3.2-1B first (scripts proven on a small model, and the error sweeps), then Llama-3-8B, then DeepSeek-V2-Lite, then Qwen3-30B-A3B if Spark time allows. DeepSeek-V2-Lite is kept ahead of the 30B model because it covers both MoE and MLA at half the memory.
+4. **Software installation on the Spark** (2026-11-21; Spark: driver 580, CUDA 13.0, Python 3.12, Docker 29). Options: pip-installing vLLM and PyTorch in a virtual environment; NVIDIA's vLLM container from NGC; a rootless container tool, if installed. The container was the first choice (built and tested for the GB10 and CUDA 13), but the account is not in the `docker` group and has no administrator rights, and adding it would need an administrator to grant root-equivalent access. **Chosen: a separate virtual environment (`~/envs/kvroofline`)** with pip-installed vLLM, PyTorch and transformers, pinned in the requirements file; it needs no administrator and leaves the shared account's environments (such as the llama.cpp project's) untouched. Because pip builds may lack the GB10's kernels or fall back to slower ones, which would bias the measured η, the setup checks that the GPU's compute capability (12.1) is in the build's architecture list, and a PyTorch memory-copy test must reach most of the 273 GB/s before timing runs count. The existing Hugging Face cache is reused, so no model is stored twice on the 94 %-full disk. Because the Spark's memory is unified, `nvidia-smi` does not report memory use: the scripts read free memory from the operating system, and the check before a timing run looks for other compute processes (type C), ignoring the desktop's graphics processes.
 
 ## 12. Outside the scope of Phase 4
 
