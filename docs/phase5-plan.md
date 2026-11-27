@@ -2,27 +2,64 @@
 
 Project context and status: [`MAIN.md`](../MAIN.md). Previous phases: [`phase3-plan.md`](phase3-plan.md) (results in Section 4.10 of [`results.md`](../results.md)) and [`phase4-plan.md`](phase4-plan.md) (scope pending).
 
-Status: **Tentative** (2026-11-21). Drafted before the scope of Phase 4 is decided; everything here runs on the nominal results of Phases 0 to 3, and Phase 4 results enter only where Section 7 says so. Proposed decisions are in Section 10; questions still open are in Section 11.
+Status: **Tentative** (2026-11-21; Section 2 rewritten 2026-11-27). Drafted before the scope of Phase 4 is decided; everything here runs on the nominal results of Phases 0 to 3, and Phase 4 results enter only where Section 7 says so. Proposed decisions are in Section 10; questions still open are in Section 11.
 
 ## 1. Purpose
 
-The problem statement asks for three deliverables: a parameterized roofline model and tool, design-space exploration results, and a recommended memory-hierarchy configuration for 2–3 context-length regimes. The first two are done. The regime maps of Phases 1 to 3 give the best design of every workload under a constraint set, but not yet one configuration per regime. Phase 5 completes the third deliverable and prepares the final presentation (4 December 2026, 15 minutes).
+The problem statement asks for three deliverables: a parameterized roofline model and tool, design-space exploration results, and a recommended memory-hierarchy configuration for 2–3 context-length regimes. The first two are done. The regime maps of Phases 1 to 3 give the best design of every workload under a constraint set, but not yet a statement, per regime, of which way the memory hierarchy should move and why. A single configuration per regime would not be enough on its own: ranked by throughput it reduces to the most HBM bandwidth the constraints allow, and it does not say why it wins or where it stops winning. The recommendation is therefore stated as a direction per regime (which intervention first, which next), derived from the trends of Phases 1 to 3 and their closed forms, checked against the regime maps, and illustrated by one worked configuration per constraint set. Phase 5 completes the third deliverable and prepares the final presentation (4 December 2026, 15 minutes).
 
 It also answers the mid-evaluation feedback: the figures shown then (the mid-evaluation explorer, `KV Decode Explorer.html`) varied one parameter at a time, and the regime map showed only which option wins. The figures of Phase 5 show the combined effect of several parameters, as value heatmaps and contour maps.
 
 Phase 5 answers:
 
-1. **Regime configuration.** For each regime (weight-traffic-bound, KV-traffic-bound, capacity-bound), under each constraint set, which single memory configuration loses least against the best design of every workload in the regime, and how large are the worst and median losses?
-2. **Context-length regimes.** For each model and batch size, which context lengths fall in each regime (the intervals between the derived boundaries C₁ and C₂), so that the recommendation is stated per context-length regime as the problem statement asks?
-3. **Sharing.** How much is lost when one configuration serves all models of a regime instead of one per model, and when it serves all regimes?
-4. **Robustness.** Does the recommended configuration change with the ranking (throughput, energy per token, energy-delay product), the published-range restriction, the constraint set and the sensitivity cases of Phases 2 and 3?
-5. **Combined effects.** How do pairs of parameters act together (context and batch, HBM bandwidth and KV compression, on-chip capacity and attention concentration, capacity tier and context), and where do the closed forms of Phases 1 and 3 predict the contours?
+1. **Trends.** Which trends of Phases 1 to 3 decide the outcome, stated as a direction (what changes when context, batch, model type or chip count changes), the mechanism (which ratio moves, in closed form), the consequence for the memory hierarchy, and the limit where the trend stops?
+2. **Context-length regimes.** For each model and batch size, which context lengths fall in each regime (the intervals between the derived boundaries C₁ and C₂), and for which models and batch sizes a regime does not exist, so that the recommendation is stated per context-length regime as the problem statement asks?
+3. **Regime directions.** For each regime (weight-traffic-bound, KV-traffic-bound, capacity-bound), which intervention should come first and which next, why (the ceiling, switch point or capacity condition that decides it), where the direction stops, and in what share of the regime's workloads the winners of the regime maps follow it?
+4. **Worked configuration.** Under each constraint set, which single memory configuration loses least against the best design of every workload in the regime, how large are the worst and median losses, how much is lost when it is shared across models or regimes, and does it agree with the direction?
+5. **Robustness.** Do the directions and the worked configuration change with the ranking (throughput, energy per token, energy-delay product), the published-range restriction (family evidence or only evidence measured on the model), the constraint set and the sensitivity cases of Phases 2 and 3?
+6. **Combined effects.** How do pairs of parameters act together (context and batch, HBM bandwidth and KV compression, on-chip capacity and attention concentration, capacity tier and context), and where do the closed forms of Phases 1 and 3 predict the contours?
 
-## 2. Regime configuration
+## 2. Regime directions
 
-### 2.1 Rules
+The recommendation is built in four steps: the regimes as context intervals (Section 2.1), the trends that decide the outcome (Section 2.2), a direction per regime derived from them (Section 2.3), and a check of each direction against the regime maps (Section 2.4). One configuration per regime and constraint set is then computed as a worked instance (Section 2.5). Figures, `results.md` and the presentation state the trends and directions first and use the worked configuration as an example.
 
-The rules were fixed in the Phase 1 plan (Section 12) and are kept:
+### 2.1 Regimes as context intervals
+
+- **Regime of a workload:** taken at the baseline design (BF16 KV, five HBM3 stacks, baseline SRAM), as defined in `MAIN.md`, Section 3: weight-traffic-bound if ρ < 1, KV-traffic-bound if ρ ≥ 1 and the workload fits, capacity-bound if it does not fit. A workload keeps its regime when a design moves it (KV compression lowers ρ), so that the direction answers "what to build for workloads of this kind".
+- **Intervals:** per model and batch size, weight-traffic-bound below C₁ (where ρ = 1), KV-traffic-bound from C₁ to C₂ (the capacity wall), capacity-bound above C₂.
+- **Existence of the KV-traffic-bound regime:** the interval is empty where C₂ < C₁, that is where ρ at the capacity wall is below 1. For dense reads of BF16 KV, ρ at the wall is (n·Cap − W_stored)/W_read(B), with W_read(B) the weight bytes read per step at batch B. For a dense model W_read = W_stored, so the regime exists only if W < n·Cap/2. Under the smallest power-of-two chip count that holds the weights (`MAIN.md`, Section 7), every dense model on two or more chips has W > n·Cap/2 (otherwise half the chips would hold it), so it has no KV-traffic-bound regime. For MoE and hybrid models W_read grows with batch, so the regime can exist at batch 1 and disappear at larger batches. Computed for the 20 models (BF16 weights): the regime is absent for 2 models at batch 1 (Llama-3-70B, Llama-3.1-405B), 6 at batch 16 (adding Qwen3-235B-A22B, DeepSeek-V3, Jamba-v0.1, Qwen3-Next-80B-A3B) and 7 at batch 256 (adding gpt-oss-120b). With FP8 weights it is absent for 1, 3 and 4. The windowed Mistral-7B has a capped KV per request and never reaches ρ = 1 at batch 1 or 16. This result follows from the chip-count rule and is stated as conditional on it.
+
+The recommendation table gives, for each regime, its context range per model at batch 1, 16 and 64, and marks the models and batch sizes for which a regime is absent; for those, the direction goes from the weight-traffic-bound regime directly to the capacity-bound one.
+
+### 2.2 Trends
+
+Each trend is a statement about direction, with its mechanism in closed form, its consequence for the memory hierarchy and the limit where it stops. The values below are from `results.md` (Sections 4.7 to 4.10) and the Phase 2 boundary tables (`python -m kvroofline.analysis.phase2`); Phase 5 restates them, it does not recompute them.
+
+| # | Trend | Mechanism | Consequence | Where it stops |
+|---|---|---|---|---|
+| T1 | Longer context or larger batch moves the bottleneck from the weights to the KV cache | ρ grows linearly in C·B; for dense reads C₁ = W_read(B)/(B·b_kv), with b_kv the KV bytes per token (Llama-3-8B, batch 16: 7,658 tokens) | Below C₁ the ceiling of KV compression, (1+ρ)/(1+ρ/r), is below 1+ρ < 2, while higher HBM bandwidth gives k; above C₁ the ceiling of compression grows with ρ | The compute bound (C_∞, large batch); the capacity wall |
+| T2 | Model type sets where C₁ lies and how it moves with batch | b_kv: MHA against GQA (Llama-2-7B 1,607 tokens against Llama-3-8B 7,658 at batch 16), MLA (DeepSeek-V2-Lite 51,146); W_read(B): from batch 1 to 256, C₁ falls 256× for dense models, 12.6–70.6× for MoE, MLA-MoE and hybrid models (more experts are read as batch grows), 492–1,711× for local-global models (at large batch C₁ lies inside the window, where every layer holds full KV); windowed KV is capped (Mistral-7B never crosses at batch 1 or 16) | The same chip is in different regimes for different models at the same context and batch | Per model; restated per regime in Section 2.1 |
+| T3 | Whether a KV-traffic-bound regime exists is set by weights against capacity, not by attention type | ρ at the wall = (n·Cap − W_stored)/W_read(B) (Section 2.1) | Large dense models, and large MoE, MLA and hybrid models beyond small batch, go from weight-traffic-bound to capacity-bound | Conditional on the chip-count rule; FP8 weights restore the regime for Llama-3-70B, Jamba-v0.1 and Qwen3-Next-80B-A3B |
+| T4 | KV compression overtakes higher HBM bandwidth above a switch point that grows with the bandwidth factor | ρ* = (k−1)/(1−k/r); while memory-bound the two multiply, S = k(1+ρ)/(1+ρ/r) | ρ > ρ* predicts the winning class in 1,676 of 1,677 contested cells of the throughput maps; the best combined design uses both | The published accuracy range (C₃); with only evidence measured on the model itself, compression wins 64 instead of 244 published-range cells; the compute bound after compression |
+| T5 | On-chip memory helps only data with a short, bounded lifetime | The gain is bounded by the share of KV read from the on-chip tier; every on-chip technology falls short of the global-KV capacity by about 10³; writes per cell exclude STT-MRAM, flash, ReRAM and PCM for KV and recurrent state | Only windowed KV fits on chip (planar SRAM and IGZO gain cells pass every measure); the new on-chip classes win no contested cell under the throughput or energy-delay ranking | Attention concentration (α) not given by the analytical model; bit-error tolerance (Phase 4) |
+| T6 | Beyond the capacity wall, the question changes from speed to fit | φ > 1 at C₂; a capacity tier keeps the slowdown below ε only if BW₂ ≥ BW₁·K₂/(K₂ + ε(M₁ + K₂)) | A capacity tier, usually with KV compression, makes 429 cells fit that nothing else fits; it never wins a workload that already fits | Speed: median 1.5 tokens per second per request in the cells that need it (0.0026 to 74) |
+
+### 2.3 Directions per regime
+
+| Regime | First | Then | Reason | Where the direction stops |
+|---|---|---|---|---|
+| Weight-traffic-bound | Higher HBM bandwidth (newest generation, most stacks allowed) | KV compression only near C₁ | T1: the ceiling of compression is below 2 while ρ < 1; higher HBM bandwidth speeds up the weight reads, which dominate | The compute bound at large batch; a power cap; the generations and stacks allowed |
+| KV-traffic-bound | KV compression, to the edge of the published range, where ρ > ρ*; higher HBM bandwidth where ρ < ρ* | The other of the two (they multiply while memory-bound); an on-chip tier only for windowed KV | T4 and T5 | C₃ and the evidence scope (T4); the compute bound once compression has removed most KV traffic |
+| Capacity-bound | KV compression within the published range (it moves the wall by about 1/s) | A capacity tier for cold KV or inactive experts | T6: fit comes before speed | The speed of the capacity tier; workloads that fit no design (DeepSeek-V3 on one chip at 64K–256K, batch 64–256) |
+| No KV-traffic-bound regime (T3) | As weight-traffic-bound up to C₂ | As capacity-bound beyond C₂ | T3 | Conditional on the chip-count rule |
+
+### 2.4 Direction check
+
+For each direction, the share of the regime's workloads in which the winning class of the regime map follows it, per ranking, published-range restriction and constraint set, with the exceptions listed by binding limit. Over all regimes, the switch-point part of the directions is the test of `results.md`, Section 4.9 (1,676 of 1,677 contested cells), and must reproduce it. A direction that holds in less than most of its regime is restated, not kept with exceptions.
+
+### 2.5 Worked configuration
+
+One memory configuration per regime and constraint set, computed by the rules fixed in the Phase 1 plan (Section 12):
 
 - the memory configuration is fixed per regime, and the KV format is chosen per workload among the formats the configuration supports;
 - the configuration with the smallest worst-case loss against the best design is chosen, and the median loss is reported alongside;
@@ -31,16 +68,13 @@ The rules were fixed in the Phase 1 plan (Section 12) and are kept:
 - workloads with no design in range are listed, not counted;
 - it is given per model and then shared across models, with the added loss of sharing.
 
-### 2.2 Definitions
+Definitions:
 
-- **Regime of a workload:** taken at the baseline design (BF16 KV, five HBM3 stacks, baseline SRAM), as defined in `MAIN.md`, Section 3: weight-traffic-bound if ρ < 1, KV-traffic-bound if ρ ≥ 1 and the workload fits, capacity-bound if it does not fit. A workload keeps its regime when a design moves it (KV compression lowers ρ), so that the configuration answers "what to build for workloads of this kind".
 - **Memory configuration:** everything fixed in hardware: on-chip tier (technology and size), main tier (HBM generation and stack count), capacity tier (technology and size, or none), and the set of KV formats the hardware supports (which sets the dequantization area). The KV format and sparse-read budget used by each workload are chosen per workload within that set.
 - **Loss of a configuration on a workload:** the ranked metric of the best design of the workload over that of the configuration with its best supported format (1 = no loss); a configuration on which the workload does not fit has infinite loss and cannot be chosen for a regime that contains the workload, except in the capacity-bound regime, where the share of workloads that fit is reported.
 - **Candidates:** the configurations of the Phase 3 map grid (on-chip technologies and sizes, HBM generations and stacks, capacity options), filtered by the constraint set.
 
-### 2.3 Context-length regimes
-
-Per model and batch size, the regimes are context intervals: weight-traffic-bound below C₁ (where ρ = 1), KV-traffic-bound from C₁ to C₂ (the capacity wall), capacity-bound above C₂; the KV interval is empty where C₂ < C₁. The recommendation table states, for each regime, its context range per model at batch 1, 16 and 64, the configuration, the formats it uses, and the worst and median losses.
+The worked configuration is reported beside the direction of its regime; where they disagree, the binding limit that causes it is named.
 
 ## 3. Figures
 
@@ -56,8 +90,8 @@ Each figure shows at least two parameters at once, with the closed form drawn ov
 | F6 | Pareto fronts | Throughput × added area, colour = energy per token, for representative workloads in each regime | The trade-off among the three interventions, with energy as a third axis |
 | F7 | Capacity tier | Context × capacity technology (and size), colour = tokens per second per request; the capacity wall without a capacity tier as a line | How far each capacity tier moves the wall, and at what speed |
 | F8 | Requirements and fit | Data class × technology heatmap of the margin on each measure (from the fit matrix), the binding measure marked | Which technology fits which tier, and what rules each out |
-| F9 | Robustness | Sensitivity case × regime heatmap of the recommended configuration (and of the winner share) | Whether the recommendation survives the uncertain inputs |
-| F10 | Per-regime recommendation | Context-length regime × model table-figure: configuration, formats, worst and median loss | The answer to the problem statement |
+| F9 | Robustness | Sensitivity case × regime heatmap of the share of workloads that follow the direction (and of the worked configuration) | Whether the recommendation survives the uncertain inputs |
+| F10 | Per-regime recommendation | Context-length regime × model type table-figure: interventions in order, the closed form that decides them, where the direction stops, the share of workloads that follow it; the worked configuration with its formats and worst and median loss beside it; absent regimes marked | The answer to the problem statement |
 | F11 | Model against measurement (if Phase 4 provides it) | Predicted × measured step time per regime, the η lines | How close real hardware comes to the bound |
 
 One-parameter line plots appear only as insets or backup slides.
@@ -81,27 +115,28 @@ The deck comes with speaker notes in the style of the mid-evaluation notes (what
 
 ## 6. Code and data
 
-- `kvroofline/dse/regime_config.py` (new): candidate configurations, losses, selection by the rules of Section 2.1, sharing across models and regimes; driven by the Phase 3 map tables, so no new sweep is needed.
+- `kvroofline/dse/regime_config.py` (new): the regime of each workload and the absent regimes (Section 2.1), the direction check (Section 2.4), and the worked configuration: candidate configurations, losses, selection by the rules of Section 2.5, sharing across models and regimes; driven by the Phase 2 boundary tables and the Phase 3 map tables, so no new sweep is needed.
 - `kvroofline/analysis/figure_data.py` (new): the CSV behind each figure, from the package only.
 - `figures/` (new): plotting scripts with their own pinned requirements (matplotlib), outside the package, which keeps no dependencies; generated PNG and SVG files.
 - `explorer/` (new): the interactive page and its exported grids.
 - `scripts/regime_config/report.py` → `docs/phase5-recommendations.md` (generated).
-- Results under `results/phase5/` (recommendations per constraint set, ranking and restriction; sharing losses; robustness).
+- Results under `results/phase5/` (direction checks and worked configurations per constraint set, ranking and restriction; sharing losses; robustness).
 
 ## 7. Dependence on Phase 4
 
-Everything above runs on the nominal results. If Phase 4 produces a calibrated case (η per regime, from published measurements or own runs), the recommendation and the figures are rerun with it beside the nominal ones, and F11 is added; whether the recommended configuration changes is reported. Measured attention statistics, if any, replace α in F4. Without Phase 4, the presentation states that every speed is a roofline bound at η = 1 and lists the calibration as the next step.
+Everything above runs on the nominal results. If Phase 4 produces a calibrated case (η per regime, from published measurements or own runs), the recommendation and the figures are rerun with it beside the nominal ones, and F11 is added; whether the directions or the worked configuration change is reported. Measured attention statistics, if any, replace α in F4. Without Phase 4, the presentation states that every speed is a roofline bound at η = 1 and lists the calibration as the next step.
 
 ## 8. Verification
 
 1. **Regression.** Every output of Phases 0 to 3 is unchanged (byte-identical, `scripts/regression/`).
-2. **Limiting cases.** With one configuration allowed per workload the loss is 1 everywhere and the configuration equals the map's best design; restricting the candidates to the baseline gives the baseline's ratios; the shared configuration's loss is at least the per-model loss.
-3. **Consistency.** Each recommended configuration's per-workload metric equals the value the map driver gives for that design; figure data reproduce the numbers quoted in `results.md` at the points they share.
-4. **Closed forms on figures.** Contours drawn from the closed forms match the swept values to the tolerance of the Phase 1 and Phase 3 checks.
+2. **Directions.** The regime intervals equal C₁ and C₂ of the Phase 2 boundary tables, and the regime is absent exactly where ρ at the wall is below 1 (Section 2.1; checked for the 20 models at batch 1, 16 and 256 with BF16 and FP8 weights, the windowed Mistral-7B excepted). Over all regimes, the switch-point part of the direction check reproduces 1,676 of 1,677 contested cells (`results.md`, Section 4.9).
+3. **Limiting cases.** With one configuration allowed per workload the loss is 1 everywhere and the configuration equals the map's best design; restricting the candidates to the baseline gives the baseline's ratios; the shared configuration's loss is at least the per-model loss.
+4. **Consistency.** Each worked configuration's per-workload metric equals the value the map driver gives for that design; figure data reproduce the numbers quoted in `results.md` at the points they share.
+5. **Closed forms on figures.** Contours drawn from the closed forms match the swept values to the tolerance of the Phase 1 and Phase 3 checks.
 
 ## 9. Deliverables
 
-1. Per-regime recommendation per constraint set, ranking and restriction, with losses (`docs/phase5-recommendations.md`, generated).
+1. Per-regime recommendation: the trends (Section 2.2), the direction of each regime with its check, and the worked configuration per constraint set, ranking and restriction, with losses (`docs/phase5-recommendations.md`, generated).
 2. Figures F1 to F10 (F11 with Phase 4), with their data.
 3. The interactive explorer.
 4. Presentation deck and speaker notes, for 4 December 2026.
@@ -111,6 +146,8 @@ Everything above runs on the nominal results. If Phase 4 produces a calibrated c
 
 | Decision | Proposed choice | Alternatives considered |
 |---|---|---|
+| Form of the recommendation | A direction per regime (interventions in order, the closed form that decides them, where it stops), checked against the regime maps, with one worked configuration per constraint set as an example | One configuration per regime by minimax loss alone (a point answer without its reason; ranked by throughput it reduces to the most HBM bandwidth allowed) |
+| Absent KV-traffic-bound regime | Stated as a consequence of the smallest power-of-two chip count, conditional on that rule | Comparing against twice the chip count (results across chip counts are not compared) |
 | Regime of a workload | At the baseline design, kept when a design moves the workload | Regime at the chosen design (circular: the configuration would decide its own regime) |
 | Candidates | The Phase 3 map grid, so the recommendation reuses existing map tables | A new sweep (no new design dimension needs one) |
 | Capacity-bound regime | Configurations judged on the share of workloads they make fit, then on loss among those | Infinite loss (no configuration would qualify, since some workloads fit no design) |
@@ -122,7 +159,7 @@ Everything above runs on the nominal results. If Phase 4 produces a calibrated c
 ## 11. Open questions
 
 1. Scope of Phase 4 (literature only, hybrid or full; `phase4-plan.md`, Section 10), which decides whether F11 and the calibrated rerun exist.
-2. Slide format or template required by the course, and how the presentation is split between the two team members.
+2. Slide format or template required by the course.
 
 ## 12. Outside the scope of Phase 5
 
