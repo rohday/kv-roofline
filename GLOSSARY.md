@@ -9,7 +9,7 @@ A model together with a context length and a batch size.
 _Avoid_: scenario, case, cell (except when referring to a cell of a regime map)
 
 **Memory configuration**:
-The hardware part of a design: SRAM size, HBM generation and stack count (hence HBM bandwidth), HBM capacity, and dequantization support.
+The hardware part of a design: the on-chip tier (SRAM size in Phases 0 to 2; technology and size in Phase 3), HBM generation and stack count (hence HBM bandwidth), HBM capacity, the capacity tier (technology and size, or none), and dequantization support.
 _Avoid_: hardware design, memory design, configuration (alone)
 
 **KV format**:
@@ -17,12 +17,50 @@ How the KV cache is stored and read: its precision (BF16, INT8, INT4, 2-bit KIVI
 _Avoid_: compression setting, representation
 
 **Design**:
-A memory configuration combined with a KV format; one point of the sweep.
+A memory configuration combined with a KV format and, in the three-tier maps, a placement; one point of the sweep.
 _Avoid_: config, design point, option
 
 **Baseline**:
 The reference design: an H100-class chip with 192 GB of HBM (five HBM3 stacks, 3.35 TB/s), its existing on-chip SRAM, and BF16 KV with dense reads, on the chosen chip count. Speedups and ratios are taken against the baseline on the same chip count.
 _Avoid_: default chip, reference hardware
+
+## Data and memory tiers
+
+**Data class**:
+One of the seven kinds of data of a decode step: weights, active experts, inactive experts, global KV, windowed KV, latent KV (MLA) and recurrent state. Each has its own bytes read, bytes written, footprint, access granularity (contiguous bytes per access) and lifetime (steps an entry must be held).
+_Avoid_: tensor type, traffic class
+
+**Layer group**:
+The layers of a model that share one attention kind and shape: global attention, windowed attention (with its window), latent attention (MLA) or recurrent (linear-attention or state-space) layers. A model is a list of layer groups, and the ratios ρ, φ and I are taken per group.
+_Avoid_: layer type, block, segment
+
+**Tier**:
+One memory of the three-tier model, numbered from the chip outward: tier 0 (on chip, optional), tier 1 (main memory) and tier 2 (capacity tier, optional). Each has a technology, a capacity, peak read and write bandwidth, energy per bit, static power, latency, requests in flight and an access size; Phases 0 to 2 have two tiers (SRAM and HBM).
+_Avoid_: level, memory level, layer (reserved for model layers)
+
+**On-chip tier**:
+Tier 0: planar SRAM, 3D-stacked SRAM, gain-cell eDRAM (silicon or oxide-semiconductor), STT-MRAM or SOT-MRAM. It holds a copy of data that tier 1 also holds and adds no capacity; in the Phase 3 regime maps its class (with the hot-KV placement) is labelled T0.
+_Avoid_: cache, scratchpad
+
+**Main tier**:
+Tier 1: the HBM configuration of the chip, which holds the weights, the active experts and the recurrent state; its class in the regime maps is HBM.
+_Avoid_: off-chip memory
+
+**Capacity tier**:
+The optional tier 2 below main memory (LPDDR5X, CXL-attached DDR5, high-bandwidth flash or NAND SSD), which holds cold KV or inactive experts; the data it holds is not also in main memory, so it adds to the capacity of the chip. In the Phase 3 regime maps its class is labelled T2.
+_Avoid_: offload memory, second-level memory, slow tier
+
+**Placement**:
+The assignment of the data classes to tiers. Weights, active experts and recurrent state stay in main memory. Four placements are evaluated: baseline (tier 0 holds a uniform share of the KV cache), hot KV, cold KV and expert offload.
+_Avoid_: mapping, tiering policy, allocation
+
+**Hot KV**:
+The placement in which tier 0 holds the windowed KV first, then the most recent tokens of the global KV and latent together with the attention sinks. With sparse reads, the held tokens are assumed to be among the tokens selected, up to the token budget.
+_Avoid_: pinned KV, cached KV
+
+**Cold KV**:
+The global KV and latent that do not fit in main memory beside the weights, the recurrent state and the windowed KV. Under the cold-KV placement it is offloaded to the capacity tier, read in proportion to its share of the cache, and the oldest token moves to the capacity tier at each step.
+_Avoid_: evicted KV, spilled KV
 
 ## Interventions
 
@@ -87,6 +125,22 @@ _Avoid_: bottleneck (except in "bottleneck sequence"), limiting factor, deciding
 **Bottleneck sequence**:
 The order in which binding limits take over as context length grows, for a given model, batch size and KV format.
 _Avoid_: limit order, regime sequence
+
+**Capacity wall (C₂)**:
+The context length at which φ = 1 for a given model, batch size and chip count: the weights and the KV cache just fit. With a capacity tier, the capacity of tiers 1 and 2 is added.
+_Avoid_: memory limit, OOM point
+
+**Fit matrix**:
+The table of data classes against memory technologies that gives, for each measure (read and write bandwidth, capacity, granularity, endurance, retention, error rate), pass or fail and the margin. Each technology is built as one tier per chip in the largest configuration of the Phase 3 maps; granularity passes at 90% of the tier's peak bandwidth.
+_Avoid_: compatibility table, suitability table
+
+**Effective bandwidth**:
+The bandwidth a tier delivers for reads of a given size g: BW_eff = min(η(g′) BW_peak, N g′ / (L + g′ / BW_peak)), with g′ the read rounded up to the access size, N the requests in flight, L the latency and η(g′) the row-locality efficiency of the technology. Large reads reach the peak bandwidth; small ones are limited by the requests in flight or by row locality.
+_Avoid_: achieved bandwidth, sustained bandwidth
+
+**Prefetch bound**:
+The step time max(t_compute, t₀ + t₁, t₂), in which tiers 0 and 1 stay serialized and tier 2 is read concurrently with them, as when the pages or experts to fetch are known a step or layer ahead. It is reported beside the serialized bound, t = max(t_compute, t₀ + t₁ + t₂), which is the main convention.
+_Avoid_: overlapped bound (reserved for all tiers concurrent), asynchronous bound
 
 **Constraint set**:
 A named combination of constraints for which a regime map is computed, named by what it allows (for example "HBM3 only", "up to HBM3E", "up to HBM4").

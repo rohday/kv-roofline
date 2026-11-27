@@ -2,9 +2,9 @@
 
 **Roofline-Guided Design-Space Exploration for KV-Cache-Bound Long-Context LLM Inference**
 
-Last updated: 2026-11-20
+Last updated: 2026-11-27
 
-This document states the problem, the framing of the analysis, the plan of work and the current status. The repository layout and conventions are described in [`README.md`](README.md); terms are defined in [`GLOSSARY.md`](GLOSSARY.md); detailed results are in [`results.md`](results.md); the plans of the completed phases are in [`docs/phase1-plan.md`](docs/phase1-plan.md) and [`docs/phase2-plan.md`](docs/phase2-plan.md), and the plan of the phase in progress in [`docs/phase3-plan.md`](docs/phase3-plan.md).
+This document states the problem, the framing of the analysis, the plan of work and the current status. The repository layout and conventions are described in [`README.md`](README.md); terms are defined in [`GLOSSARY.md`](GLOSSARY.md); detailed results are in [`results.md`](results.md); the plans of the completed phases (1 to 3) are in [`docs/phase1-plan.md`](docs/phase1-plan.md), [`docs/phase2-plan.md`](docs/phase2-plan.md) and [`docs/phase3-plan.md`](docs/phase3-plan.md), and the plans of the phases not yet started in [`docs/phase4-plan.md`](docs/phase4-plan.md) and [`docs/phase5-plan.md`](docs/phase5-plan.md).
 
 ## 1. Problem statement
 
@@ -100,20 +100,22 @@ A single "best configuration" has no meaning without the constraints under which
 - peak chip compute;
 - optionally, a speed target per request.
 
+In the maps of Phases 2 and 3 the chip count is not set by the user. For each model, the maps are computed on one chip and on the smallest chip count that holds the model's BF16 weights (the smallest count that holds the FP8 weights in the FP8 sensitivity case). Each map is evaluated on exactly one of these counts, and no winner is chosen across counts.
+
 The regime map then gives the best design and the binding limit for every workload. A per-regime memory configuration is stated separately from the KV formats it should support, because compression is a format choice that the hardware enables.
 
 ## 4. Project flow
 
 | Step | Question | Phase |
 |---|---|---|
-| 1. Problem | What does a decode step read, and how does it scale? | 0 (done) |
+| 1. Problem | What does a decode step read, and how does it scale? | 0 |
 | 2. Model and governing ratios | Which few numbers decide behaviour? | 1 |
 | 3. Regime map | Where does each workload sit, across model sizes and types? | 1, 2 |
 | 4. Interventions as moves, with ceilings | What can each intervention gain at most, and why? | 1 |
 | 5. Bottleneck sequence and improvement per mm² and per W | What binds after each move? | 1 |
 | 6. Regime maps under constraints, then regime recommendations | Under given constraints, which design wins and which limit binds; then which memory configuration per regime | 1, 5 |
 | 7. KV requirements and technology fit | Which technology, in which tier, meets the requirements? | 3 |
-| 8. Evidence frontier | Where do the conclusions stop being supported by accuracy evidence? | 0 (done), 3 |
+| 8. Evidence frontier | Where do the conclusions stop being supported by accuracy evidence? | 0, 3 |
 | 9. Calibration and limitations | How closely do predictions match measurement? | 4 |
 
 ## 5. Phases
@@ -124,8 +126,8 @@ The regime map then gives the best design and the binding limit for every worklo
 | 1. Governing ratios, ceilings and regime maps under constraints | Sweep extended to the physical HBM bandwidth limit and to multiple chips; closed-form ratios, boundaries, ceilings, bottleneck sequence and improvement per mm² and per W, checked against the sweep; regime maps under user-specified constraints | Done; Sections 4.6 to 4.8 of [`results.md`](results.md); plan in [`docs/phase1-plan.md`](docs/phase1-plan.md) |
 | 2. Model breadth | Model sizes from 1B to 405B; dense GQA, MHA, MLA, MoE, sliding-window and hybrid linear-attention models as points and moves on the map; FP8 weights and an FP8 KV format; speculative decoding | Done; Section 4.9 of [`results.md`](results.md); plan in [`docs/phase2-plan.md`](docs/phase2-plan.md), model configurations in [`docs/phase2-model-configs.md`](docs/phase2-model-configs.md); extends the problem statement |
 | 3. KV requirements and technology fit | Requirement specification; memory-technology layer with three tiers and the seven measures | Done; Section 4.10 of [`results.md`](results.md); plan in [`docs/phase3-plan.md`](docs/phase3-plan.md), technologies in [`docs/phase3-technologies.md`](docs/phase3-technologies.md), maps in [`docs/phase3-maps.md`](docs/phase3-maps.md); extends the problem statement |
-| 4. Calibration | Measured decode efficiency, per-head attention statistics, the step-to-step overlap of the pages a Quest read selects, and KV bit-error tolerance on small models; then the placement of Quest-selected pages on chip, evaluated with the three-tier model of Phase 3 | Not started; plan made and agreed (2026-11-21): [`docs/phase4-plan.md`](docs/phase4-plan.md) |
-| 5. Results and visualization | Regime recommendations (one memory configuration per regime); figures chosen per result | Not started; tentative plan (2026-11-21): [`docs/phase5-plan.md`](docs/phase5-plan.md) |
+| 4. Calibration | Measured decode efficiency, per-head attention statistics, the step-to-step overlap of the pages a Quest read selects, and KV bit-error tolerance on small models; then the placement of Quest-selected pages on chip, evaluated with the three-tier model of Phase 3 | Not started; plan written, scope (option 1, 2 or 3) not yet chosen: [`docs/phase4-plan.md`](docs/phase4-plan.md) |
+| 5. Results and visualization | Regime recommendations (one memory configuration per regime); figures chosen per result | Not started; tentative plan: [`docs/phase5-plan.md`](docs/phase5-plan.md) |
 
 Phase 2 adds points to the map that Phase 1 defines. Each decode step reports, for every data class, the quantities that Phase 3 needs:
 
@@ -154,20 +156,28 @@ All speed results assume ideal hardware efficiency (η = 1) and are model predic
   - Restricting selection to validated designs keeps a median throughput of 0.98 up to 32K, about 0.50 at 64K and 128K, and about 0.23 at 256K.
 - **Regime maps under constraints** (Section 4.8 of `results.md`; 80 workloads, of which 22 do not fit on one chip; the counts are printed by `python -m kvroofline.dse.maps --summary`).
   - The constraint sets are named by the HBM generations they allow: HBM3 only (4.02 TB/s with six stacks, 1.20×), up to HBM3E (6 TB/s, 1.79×) and up to HBM4 (12 TB/s, 3.57× to 3.58×). Higher HBM bandwidth wins 18, 28 and 37 workloads and KV compression 40, 30 and 21 in these sets, of which 14 workloads are forced to compress by capacity (the baseline does not fit). Among the 44 workloads in which the baseline fits, KV compression wins 26, 16 and 7.
-  - The best combined design (KV compression together with higher HBM bandwidth) is faster than the class winner in all 44 of these workloads, with a median speedup of 4.56× against 3.58× for the winner in up to HBM4. It reaches 901 W in the model, and 11 of the 58 combined designs of up to HBM4 exceed 700 W, whereas no winner does (maximum 669 W).
+  - The best combined design (KV compression together with higher HBM bandwidth) is faster than the class winner in all 44 of these workloads, with a median speedup of 4.56× against 3.58× for the winner in up to HBM4. Power in the model, per chip: in up to HBM4 without the accuracy restriction, the best combined designs reach 850 W and 11 of the 58 exceed 700 W; within the published range they reach 901 W and 8 of the 52 exceed 700 W. No winner exceeds 700 W: the maximum is 666 W in up to HBM4, and 669 W over the winners of all 8 maps (three constraint sets and the two-chip set, each unrestricted and within the published range).
   - The power figures are statements of the model: the compute energy per FLOP (0.71 pJ) is derived from the TDP and may include HBM power, and the static power of the compute die is not modelled.
   - The published accuracy range leaves 6 workloads without a design and is the binding limit of 15 more.
   - On two chips with HBM3 and HBM3E, 4 workloads that need compression to fit on one chip are won by higher HBM bandwidth, with 2.25× to 2.32× the throughput and 9% to 26% more energy per token, assuming ideal scaling, no cost for the second chip and BF16 needing no accuracy evidence.
   - Designs with less HBM bandwidth than the baseline compete only under a power cap or where the baseline's HBM is not allowed; under caps of 500, 300 and 200 W, 1, 1 and 6 workloads are won by one.
 - **Model breadth (Phase 2; Section 4.9 of `results.md`).** 20 models from 1B to 671B: dense GQA and MHA, sliding-window and local-global, MoE, MLA and hybrid linear attention.
   - The Phase 1 conclusions hold for every model once ρ, φ and I are taken per layer group: ρ = (K + K_rec) / W_r(B), with the recurrent state as a constant term and the weights read depending on the batch for MoE. With the exact byte reduction, every memory-bound speedup of KV compression equals (1 + ρ) / (1 + ρ_kv / r + ρ_rec), and the switch point ρ\* predicts the winner in 1,676 of 1,677 contested map cells.
-  - Architecture moves a workload along ρ. At 32K and batch 16, ρ is 4.3 for Llama-3-8B, 20.4 for the MHA Llama-2-7B, 0.07 for the MLA DeepSeek-V3, 0.2 to 1.3 for MoE models, 0.6 for the all-windowed Mistral-7B, 0.9 to 5.5 for the local-global Gemma models (set by their share of global layers) and 0.1 to 0.3 for hybrids. MHA reaches the KV-traffic-bound regime and the capacity wall about 4 times earlier than GQA of the same size; MLA, large MoE, all-windowed and hybrid models stay weight-traffic-bound to long context, so KV compression wins mainly with HBM3 only.
+  - Architecture moves a workload along ρ. At 32K and batch 16 (on the chips that hold the BF16 weights), ρ is 4.28 for Llama-3-8B, 20.4 for the MHA Llama-2-7B, 0.066 for the MLA DeepSeek-V3, 0.20 to 1.28 for MoE models, 0.59 for the all-windowed Mistral-7B, 0.92 to 5.49 for the local-global Gemma models (set by their share of global layers) and 0.096 to 0.30 for hybrids. At batch 16, the MHA Llama-2-7B reaches the KV-traffic-bound regime (C₁) 4.8 times earlier and the capacity wall (C₂) 3.9 times earlier than the GQA Llama-3-8B; MLA, large MoE, all-windowed and hybrid models stay weight-traffic-bound to long context, so KV compression wins mainly with HBM3 only.
   - Capacity binds before traffic for the large MoE models from batch 16 (Qwen3-235B-A22B, DeepSeek-V3); an all-windowed model (Mistral-7B) never reaches the capacity wall on one chip.
-  - MLA is the only attention that becomes compute-bound at long context: DeepSeek-V3 at 12 TB/s (I_kv = 242 against R = 82) above 32K to 546K depending on batch.
-  - FP8 weights halve W, which halves C₁, doubles ρ, halves the chips needed (DeepSeek-V3 and Llama-3.1-405B on 4 chips) and adds KV-compression wins.
-  - Speculative decoding gains its accepted tokens per step τ while memory-bound and beats 12 TB/s HBM from an acceptance of 0.83 with 4 drafted tokens on dense models. On MoE models every verified position is routed, so more experts are read and it never beats 12 TB/s HBM at batch 1.
+  - MLA is the only attention that becomes compute-bound at long context: DeepSeek-V3 at 12 TB/s (I_kv = 241.8 FLOP/B against R = 82) above 546,028 tokens at B=1, 248,635 at B=16 and 31,864 at B=256.
+  - FP8 weights halve W, which halves C₁, doubles ρ and adds KV-compression wins (Llama-3-8B up to HBM4: 12 instead of 7). The smallest chip count that holds the weights is 4 for DeepSeek-V3 and Llama-3.1-405B in FP8 and 8 in BF16; each is a separate map.
+  - Speculative decoding gains its accepted tokens per step τ while memory-bound and beats 12 TB/s HBM from an acceptance of 0.832 with 4 drafted tokens on dense models. On MoE models every verified position is routed, so more experts are read and it never beats 12 TB/s HBM at batch 1.
   - Larger SRAM wins no workload of any model, ranking or sensitivity case; its ceiling rises to 1.56× only for a 1B model with FP8 weights.
   - Published accuracy evidence exists for every architecture family, mostly measured on other members of the family; with each model's own evidence only, KV compression wins 64 instead of 244 published-range workloads.
+- **KV requirements and technology fit (Phase 3; Section 4.10 of `results.md`).** Reference subset of five models, at 50 tokens per second per request, output 1,024 tokens and a device lifetime of 5 years, per chip on the chips that hold the BF16 weights.
+  - Read bandwidth is the binding requirement: weights and active experts need up to 7.1 TB/s per chip (Llama-3-70B on one chip) and global KV up to 8.6 TB/s, which only six HBM4 stacks provide (1.7× and 1.4× margin).
+  - Every data class that is written (global and windowed KV, latent, recurrent state) excludes STT-MRAM, high-bandwidth flash, NAND SSD, ReRAM and PCM on endurance. Global KV on STT-MRAM would need contexts of at least 7,890 tokens at nominal endurance.
+  - On-chip tier: a gain of 1.2 over the baseline SRAM needs 2,700 mm² (3D SRAM) to 120,000 mm² (silicon gain cells) per chip, and a gain of 2 is out of reach (q ≤ 1.93 against five HBM3 stacks, q ≤ 0.54 against six HBM4 stacks). In the maps an on-chip technology never wins a contested workload under the throughput ranking, in any of the 19 sensitivity cases; the best design with every option beats the best Phase 2 design by a median of 0.07% (at most 4.8%, with on-chip technologies at their high corner).
+  - Capacity tier: it never wins a workload that already fits; it makes 429 cells fit that nothing fitted, and in the 492 cells that need it the fastest design runs at 0.0026 to 74 tokens per second per request (median 1.5; throughput ranking, all maps).
+  - Granularity: 90% of the peak needs requests of 41.6 KiB on five HBM3 stacks and 88.6 KiB on six HBM4 stacks; Quest's per-head 4 KiB pages reach 46% (HBM3) and 38% (HBM4).
+  - The raw bit-error rates of STT-MRAM and PCM (10⁻⁸) and SOT-MRAM (10⁻⁶) lie inside the tolerated range of 10⁻¹⁵ to 10⁻⁶, so whether their standard ECC suffices for KV is the Phase 4 measurement.
+  - The answer of Phases 1 and 2 does not change: no winner changes under the throughput or energy-delay ranking in any sensitivity case, and higher HBM bandwidth wins 631 and KV compression 149 of 780 contested cells (throughput ranking).
 - **Attention concentration.**
   - A 1K-token sparse-read budget misses at most 1% of attention only if the power-law exponent α is at least 1.43 to 1.61.
   - α has not been measured; per-head attention statistics are measured in Phase 4.
@@ -182,6 +192,7 @@ All speed results assume ideal hardware efficiency (η = 1) and are model predic
 | Recommendations are conditional on user-specified constraints (area budget, HBM stacks and generations, chip count, power cap, peak compute, optional speed target); dollar cost is not modelled | Physical limits can be sourced; prices cannot |
 | HBM capacity stays fixed at 192 GB per chip; total capacity varies only through the chip count | Tying capacity to stacks would make the H100 baseline 80 GB and change every existing result |
 | The chip count is a fixed system size (1, 2, 4 or 8) chosen by the user, never a maximum; every design is evaluated on exactly that many chips with ideal scaling and no communication model, a design that does not fit is excluded, a winner is never chosen across different chip counts, and speedups are taken against the baseline on the same chip count | Answers whether to compress or add a chip as a side-by-side statement, without comparing unlike systems |
+| Phases 2 and 3: for each model, the maps use one chip and the smallest chip count that holds its BF16 weights (FP8 weights in the FP8 sensitivity case); each map is evaluated on exactly one count, and no winner is chosen across counts | Models from 1B to 671B parameters differ in the chips their weights need; one chip is the system of Phases 0 and 1, and the smallest count that holds the weights is the smallest system on which the model runs at all |
 | The extended grid holds every HBM configuration (HBM3, HBM3E and HBM4 with 1 to 6 stacks); the allowed generations and the stack limit filter these configurations, and every configuration other than the baseline's five HBM3 stacks is an HBM intervention, with a bandwidth below 3.35 TB/s counted as below the baseline. The original grid keeps its bandwidth list | A bandwidth does not identify a design (2, 4 and 6 TB/s occur in two generations with different energy per byte), and the original grid must still reproduce the first sweep |
 | In regime maps, designs with less HBM bandwidth than the baseline compete only when a power cap is set or the baseline's HBM (five HBM3 stacks) is not allowed, and a cell won by one is marked; a design below the baseline only in SRAM (32 MiB against 37.5 MiB) never competes | Below-baseline designs keep cells non-empty where a cap or a stack limit excludes the baseline, and are excluded elsewhere so that default maps are unchanged; the 32 MiB SRAM is marginally faster at high HBM bandwidth and would make the best design depend on whether the baseline's HBM is allowed |
 | The area budget gives no credit for fewer HBM stacks or less SRAM than the baseline; the reported added area keeps its sign; a negative budget is rejected | A smaller HBM or SRAM would otherwise pay for added hardware elsewhere, and the budget is a limit on added area |
@@ -197,5 +208,5 @@ All speed results assume ideal hardware efficiency (η = 1) and are model predic
 
 ## 8. Open items
 
-- Measurements (per-head attention fits, efficiency calibration) wait for access to the GPU host.
+- Measurements (per-head attention fits, efficiency calibration, KV error tolerance) belong to Phase 4, which is not started (scope not yet chosen, [`docs/phase4-plan.md`](docs/phase4-plan.md), Section 10).
 - The Phase 3 open questions (capacity-tier technologies, lifetime target, output lengths, node scaling, MoE routing statistics) were decided in [`docs/phase3-plan.md`](docs/phase3-plan.md), Section 10: high-bandwidth flash enters the capacity tier, ReRAM and PCM are checked against the requirements only; 5 years with 3 and 7 as sensitivity; output lengths of 256 to 16K tokens checked against the Azure traces; values kept at their published node; the routing of Phase 2.
