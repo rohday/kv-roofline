@@ -52,7 +52,7 @@ The boundaries are those of the ranking: C* for throughput, C*_E for energy, C*_
 
 | Context interval | First | Then | Reason | Where the direction stops |
 |---|---|---|---|---|
-| Below the decision boundary | Higher HBM bandwidth (newest generation, most stacks allowed) | KV compression near the boundary | T4, T7: below the switch point the HBM change gains more than compression | The compute bound at large batch; a power cap; the generations and stacks allowed |
+| Below the decision boundary | Higher HBM bandwidth (newest generation, most stacks allowed; for energy the newest generation alone, since the stack count changes only static energy, T7) | KV compression near the boundary | T4, T7: below the switch point the HBM change gains more than compression | The compute bound at large batch; a power cap; the generations and stacks allowed |
 | From the decision boundary to min(C₂, C₃) | KV compression, inside the published range | Higher HBM bandwidth (they multiply while memory-bound); an on-chip tier only for windowed KV | T4, T5, T7 | C₃ and the evidence scope (T4); the compute bound once compression has removed most KV traffic |
 | Beyond C₂ (capacity-bound) | KV compression inside the published range (it moves the wall by about 1/s) | A capacity tier for cold KV or inactive experts | T6: fit comes before speed | The speed of the capacity tier; workloads that fit no design (DeepSeek-V3 on one chip at 64K–256K, batch 64–256) |
 
@@ -68,7 +68,7 @@ One memory configuration per regime and constraint set, computed by the rules fi
 
 - the memory configuration is fixed per regime, and the KV format is chosen per workload among the formats the configuration supports;
 - the configuration with the smallest worst-case loss against the best design is chosen, and the median loss is reported alongside;
-- ties are broken by the ranking metric, then energy per token, then added area;
+- ties are broken by the ranking metric, then energy per token, then added area; at each of the first three stages, configurations within 2 % of the best count as tied (the near-tie margin of the direction check, below the resolution of the model), so that hardware gaining less than 2 % is not chosen;
 - it is computed for every ranking, with and without the published-range restriction, consistently with the regime map;
 - workloads with no design in range are listed, not counted;
 - it is given per model and then shared across models, with the added loss of sharing.
@@ -80,6 +80,15 @@ Definitions:
 - **Candidates:** the configurations of the Phase 3 map grid (on-chip technologies and sizes, HBM generations and stacks, capacity options), filtered by the constraint set.
 
 The worked configuration is reported beside the direction of its regime; where they disagree, the binding limit that causes it is named.
+
+In the capacity-bound regime, one tier that makes every workload fit is chosen by the rule above, and a frontier is reported beside it: for each capacity option (technology and size, or none), the best configuration containing it, the share of workloads it makes fit, its worst and median loss, and the workloads it does not fit.
+
+Results (`python -m kvroofline.dse.worked_config --jobs 14`, about 30 seconds; Phase 3 grid, the 5 reference models; 396 candidate configurations within the area budget; 240 workloads, of which 104 weight-traffic-bound, 26 KV-traffic-bound and 70 capacity-bound under the chip-count rule, plus the one-chip units):
+
+- **Best over configurations equals the map.** For every workload, constraint set and selection, the best configuration reproduces the metric of the best combined design of the Phase 3 map to 10⁻⁹, so every loss is at least 1.
+- **Weight- and KV-traffic-bound regimes.** Shared across the 5 models, the configuration is the baseline on-chip SRAM, the newest HBM generation allowed and support for quantized KV formats, with the most stacks under the throughput and EDP rankings (worst loss 1.003 to 1.018, median at most 1.010) and five stacks under the energy ranking up to HBM3E and HBM4 (worst loss at most 1.022). Under energy with HBM3E, and with HBM4 in the published range, a 64 MiB eDRAM tier remains, because the configuration without it is more than 2 % worse at one of the stages. Sharing across models adds no loss beyond the 2 % margin. Every chosen configuration contains the first intervention of every workload's context interval (Section 2.3); since one configuration can contain both higher HBM bandwidth and compression, this agreement is expected and is not evidence on its own.
+- **Capacity-bound regime.** Only four SSD drives per chip make all 70 workloads fit, at worst losses of 16 to 72 against the best design per workload (throughput and energy) and up to 1,113 (EDP); the median is near 1 without the published-range restriction and 4 to 64 with it. Four workloads fit only with SSD without the restriction (Llama-3-8B and Qwen3-30B-A3B at 256K, Llama-3-70B at 128K and 256K, all at batch 256), and 16 with it. Without them the frontier is much faster: up to HBM4, throughput, unrestricted, two high-bandwidth-flash stacks fit 66 of 70 at worst loss 1.50 and eight CXL-DDR5 units 66 of 70 at 2.25. Sharing one tier across models multiplies the worst loss of the most affected model by 3 to 275. The capacity tier is therefore sized by the largest context and batch that must fit, and the frontier, not the fit-all choice, is the result to present.
+- **Shared across regimes.** One configuration for all regimes of a model and chip count adds a factor of 1.02 to 1.6 in most groups (up to 5.3 for DeepSeek-V3 on 8 chips, EDP, published range), from the capacity tier it must carry.
 
 ## 3. Figures
 
@@ -120,7 +129,8 @@ The deck comes with speaker notes in the style of the mid-evaluation notes (what
 
 ## 6. Code and data
 
-- `kvroofline/dse/regime_config.py` (new): the regime of each workload and the absent regimes (Section 2.1), the direction check (Section 2.4), and the worked configuration: candidate configurations, losses, selection by the rules of Section 2.5, sharing across models and regimes; driven by the Phase 2 boundary tables and the Phase 3 map tables, so no new sweep is needed.
+- `kvroofline/dse/regime_config.py` (new): the regime of each workload and the absent regimes (Section 2.1) and the direction check (Section 2.4).
+- `kvroofline/dse/worked_config.py` (new): the worked configuration (Section 2.5): candidate configurations, losses, selection, sharing across models and regimes, and the capacity-tier frontier; built from the rows of the Phase 3 sweep, so no new design dimension is needed.
 - `kvroofline/analysis/figure_data.py` (new): the CSV behind each figure, from the package only.
 - `figures/` (new): plotting scripts with their own pinned requirements (matplotlib), outside the package, which keeps no dependencies; generated PNG and SVG files.
 - `explorer/` (new): the interactive page and its exported grids.
@@ -155,7 +165,8 @@ Everything above runs on the nominal results. If Phase 4 produces a calibrated c
 | Absent KV-traffic-bound regime | Stated as a consequence of the smallest power-of-two chip count, conditional on that rule | Comparing against twice the chip count (results across chip counts are not compared) |
 | Regime of a workload | At the baseline design, kept when a design moves the workload | Regime at the chosen design (circular: the configuration would decide its own regime) |
 | Candidates | The Phase 3 map grid, so the recommendation reuses existing map tables | A new sweep (no new design dimension needs one) |
-| Capacity-bound regime | Configurations judged on the share of workloads they make fit, then on loss among those | Infinite loss (no configuration would qualify, since some workloads fit no design) |
+| Capacity-bound regime | Configurations judged on the share of workloads they make fit, then on loss among those, with the frontier of fit share against loss per capacity option reported beside the choice | Infinite loss (no configuration would qualify, since some workloads fit no design); the fit-all choice alone (SSD, dominated by the few largest workloads) |
+| Near ties in the worked configuration | 2 % at the worst-loss, median-loss and energy stages, then area | Exact comparison (picks on-chip tiers and extra stacks for gains below 0.3 %) |
 | Figures | Two-parameter heatmaps and contours with closed forms overlaid; line plots only as insets | One-parameter plots (the mid-evaluation feedback) |
 | Plotting | matplotlib in `figures/` with its own requirements | Adding plotting to the package (breaks its no-dependency rule) |
 | Explorer | Precomputed grids exported by the package | Porting the model to JavaScript again (needs a new port check after Phases 1 to 3) |
