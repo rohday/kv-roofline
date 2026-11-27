@@ -43,6 +43,8 @@ from kvroofline.analysis.general import (
 from kvroofline.analysis.general_ceilings import switch_point, traffic_split
 from kvroofline.dse.maps import Selection
 from kvroofline.dse.phase2 import CONSTRAINT_SETS, PHASE2_GRID, model_maps, weight_chip_count
+from kvroofline.dse.select import IN_RANGE
+from kvroofline.evidence.compression_range import published_range_label_for_model
 from kvroofline.memory.hardware import BASELINE
 from kvroofline.memory.hierarchical_roofline import evaluate, fits_in_hbm
 from kvroofline.workload import ALL_KV_FORMATS, BF16, FP8, INT2_KIVI, INT4, INT8, QuestSparsity, SpeculativeDecoding, decode_step
@@ -281,16 +283,19 @@ def collapse(models: list[str]) -> tuple[list[Check], list[str]]:
 # --- switch point (item 6) -------------------------------------------------------------------------------------------
 
 
-def _best_kv(m: ModelConfig, context: int, batch: int, hw) -> tuple[float, float]:
-    """Byte reduction and closed-form speedup of the best KV design (any grid format and budget) at baseline HBM."""
-    base = general_ratios(m, context, batch, hw=hw)
+def _best_kv(m: ModelConfig, context: int, batch: int, hw, bytes_per_weight: float = 2.0, in_range: bool = False) -> tuple[float, float]:
+    """Byte reduction and closed-form speedup of the best KV design (any grid format and budget) at baseline HBM.
+    With `in_range` only designs inside the published accuracy range of the model's evidence family count."""
+    base = general_ratios(m, context, batch, hw=hw, bytes_per_weight=bytes_per_weight)
     best_r, best_s = 1.0, 1.0
     for kv_format in PHASE2_GRID.kv_formats:
         for budget in PHASE2_GRID.sparsity_budgets:
             sparsity = QuestSparsity(budget) if budget else None
             if kv_format is BF16 and sparsity is None:
                 continue
-            g = general_ratios(m, context, batch, kv_format, sparsity, hw)
+            if in_range and published_range_label_for_model(kv_format, sparsity, context, m.name) not in IN_RANGE:
+                continue
+            g = general_ratios(m, context, batch, kv_format, sparsity, hw, bytes_per_weight)
             s = g.throughput / base.throughput
             if s > best_s:
                 best_r, best_s = base.kv_traffic / g.kv_traffic if g.kv_traffic else math.inf, s
