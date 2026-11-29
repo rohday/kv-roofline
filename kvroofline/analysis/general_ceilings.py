@@ -25,6 +25,12 @@ the weight side and I_kv, so this needs rho well above 1), I approaches R and fa
 speculative form answers plan Section 5.7: while both steps are memory-bound the speedup is tau, the
 expected tokens accepted per step; once n_v I passes R it falls to tau R / I_1. The SRAM form
 answers plan Section 5.9: x grows as the weights shrink (small models, FP8 weights).
+
+Efficiency. With eta_w for the weight bytes and eta_kv for the KV and state bytes (`kvroofline.memory.efficiency`) the memory time of
+the step is (W_r / eta_w)(1 + kappa rho) / (n BW) with kappa = eta_w / eta_kv: the forms above hold on the effective ratios kappa rho_kv
+and kappa rho_rec. The switch point is then crossed at rho_kv* / kappa, so the context at which it is crossed scales by about
+eta_kv / eta_w (exactly so when rho_rec = 0 and rho_kv is proportional to the context). The HBM forms use the effective ridge point
+(`GeneralRatios.effective_ridge_point`). Everything is unchanged at kappa = 1.
 """
 
 from kvroofline.analysis.general import GeneralRatios
@@ -48,22 +54,23 @@ def compression_ceiling(r: GeneralRatios) -> float:
 
 
 def hbm_speedup(r: GeneralRatios, k: float) -> float:
-    """Speedup of k times the HBM bandwidth at the flat roofline: max(I, R) / max(I, R / k)."""
-    i, ridge = r.intensity, r.ridge_point
+    """Speedup of k times the HBM bandwidth at the flat roofline: max(I, R) / max(I, R / k), with the effective ridge point."""
+    i, ridge = r.intensity, r.effective_ridge_point
     return max(i, ridge) / max(i, ridge / k)
 
 
 def hbm_ceiling(r: GeneralRatios) -> float:
     """Limit of the HBM speedup as k grows: max(1, R / I). Small when I is close to R."""
-    return max(1.0, r.ridge_point / r.intensity)
+    return max(1.0, r.effective_ridge_point / r.intensity)
 
 
-def switch_point(k: float, byte_reduction: float, rho_rec: float = 0.0) -> float | None:
+def switch_point(k: float, byte_reduction: float, rho_rec: float = 0.0, kappa: float = 1.0) -> float | None:
     """rho_kv above which KV compression beats an HBM bandwidth factor k, both memory-bound:
-    (k - 1)(1 + rho_rec) / (1 - k / r), for r > k (None otherwise). Recurrent state raises it."""
+    (k - 1)(1 + kappa rho_rec) / (kappa (1 - k / r)), for r > k (None otherwise). Recurrent state raises it.
+    kappa = eta_w / eta_kv: the form holds on kappa rho_kv, so the threshold on rho_kv is the kappa = 1 value over kappa."""
     if byte_reduction <= k:
         return None
-    return (k - 1) * (1 + rho_rec) / (1 - k / byte_reduction)
+    return (k - 1) * (1 + kappa * rho_rec) / (kappa * (1 - k / byte_reduction))
 
 
 def speculative_speedup(plain: GeneralRatios, speculative: GeneralRatios) -> float:

@@ -131,7 +131,7 @@ The deck comes with speaker notes in the style of the mid-evaluation notes (what
 
 - `kvroofline/dse/regime_config.py` (new): the regime of each workload and the absent regimes (Section 2.1) and the direction check (Section 2.4).
 - `kvroofline/dse/worked_config.py` (new): the worked configuration (Section 2.5): candidate configurations, losses, selection, sharing across models and regimes, and the capacity-tier frontier; built from the rows of the Phase 3 sweep, so no new design dimension is needed.
-- `kvroofline/analysis/figure_data.py` (new): the CSV behind each figure, from the package only.
+- `kvroofline/dse/figure_data.py` (new): the CSV behind each figure, from the package only.
 - `figures/` (new): plotting scripts with their own pinned requirements (matplotlib), outside the package, which keeps no dependencies; generated PNG and SVG files.
 - `explorer/` (new): the interactive page and its exported grids.
 - `scripts/regime_config/report.py` → `docs/phase5-recommendations.md` (generated).

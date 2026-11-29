@@ -129,7 +129,7 @@ def read_csv(name: str) -> list[dict]:
     """Rows of `<name>.csv` in the figure-data directory, with numbers and flags converted (empty fields are None)."""
     path = DATA_DIR / f"{name}.csv"
     if not path.exists():
-        raise SystemExit(f"{path} is missing; run `python -m kvroofline.analysis.figure_data` from the repository root first")
+        raise SystemExit(f"{path} is missing; run `python -m kvroofline.dse.figure_data` from the repository root first")
     with path.open(newline="") as f:
         return [{k: _convert(v) for k, v in row.items()} for row in csv.DictReader(f)]
 

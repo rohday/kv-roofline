@@ -22,6 +22,7 @@ Every source the project uses, for citation in the report. Each entry has a key,
 | `chen26` | J. Chen, "Memory-Bound but Not Bandwidth-Limited: The Physical AI Inference Gap in Batch-1 LLM Decode," arXiv:2605.30571, 2026. | Decode efficiency η (calibration, Phase 4) | |
 | `slim` | P. G. Recasens et al., "SLIM: Saturation-Aware Lightweight Performance Modeling for LLM Serving," arXiv:2607.29575, 2026. | Decode efficiency η (calibration, Phase 4) | `SLIM.pdf` |
 | `flashdecoding` | K. Hong et al., "FlashDecoding++: Faster Large Language Model Inference on GPUs," MLSys 2024, arXiv:2311.01282. | Decode efficiency η (calibration, Phase 4) | `FlashDecoding++.pdf` |
+| `recasens25` | P. G. Recasens et al., "Mind the Memory Gap: Unveiling GPU Bottlenecks in Large-Batch LLM Inference," arXiv:2503.08311, 2025. | Decode efficiency η (calibration, Phase 4): KV-bound points (Tables I and II, low confidence) | |
 | `yuan24` | Z. Yuan et al., "LLM Inference Unveiled: Survey and Roofline Model Insights," arXiv:2402.16363, 2024. | Roofline framing; accuracy evidence (Tables 6-8) | `LLM Inference Unveiled Survey and Roofline Model Insights.pdf` |
 | `erdil25` | E. Erdil, "Inference Economics of Language Models," arXiv:2506.04645, 2025. | Background (literature review) | `inference_economics_of_language_models.pdf` |
 | `luo24` | W. Luo et al., "Benchmarking and Dissecting the Nvidia Hopper GPU Architecture," IPDPS 2024, arXiv:2402.13499. | H100 L2 bandwidth (Table V); HBM latency | |

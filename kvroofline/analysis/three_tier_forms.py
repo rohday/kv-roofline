@@ -172,9 +172,15 @@ def traffic(
     )
 
 
-def step_time(memory_time: float, flops: float, peak_flops: float, efficiency: float = 1.0) -> float:
-    """max(t_compute, t_memory) / eta."""
-    return max(flops / peak_flops, memory_time) / efficiency
+def step_time(memory_time: float, flops: float, peak_flops: float, efficiency: float = 1.0, *, kv_memory_time: float = 0.0,
+              efficiency_kv: float | None = None, efficiency_compute: float | None = None) -> float:
+    """max(t_compute / eta_c, t_weights / eta_w + t_kv / eta_kv), with `memory_time` the total memory time at eta = 1 and
+    `kv_memory_time` its KV-class part (KV cache and recurrent state). With one efficiency, max(t_compute, t_memory) / eta."""
+    eta_kv = efficiency if efficiency_kv is None else efficiency_kv
+    eta_c = efficiency if efficiency_compute is None else efficiency_compute
+    if eta_kv == efficiency == eta_c:
+        return max(flops / peak_flops, memory_time) / efficiency
+    return max(flops / peak_flops / eta_c, (memory_time - kv_memory_time) / efficiency + kv_memory_time / eta_kv)
 
 
 # --- 5.1 requirements ------------------------------------------------------------------------------------------------

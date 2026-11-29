@@ -1,9 +1,9 @@
-"""CSV behind the Phase 5 figures (`kvroofline.analysis.figure_data`; Phase 5 plan, Sections 3 and 8.5)."""
+"""CSV behind the Phase 5 figures (`kvroofline.dse.figure_data`; Phase 5 plan, Sections 3 and 8.5)."""
 
 import math
 import pytest
 
-from kvroofline.analysis import figure_data as fd
+from kvroofline.dse import figure_data as fd
 from kvroofline.dse import regime_config as rc
 from kvroofline.dse.maps import Selection
 from kvroofline.dse.phase2 import PHASE2_GRID, model_maps
@@ -247,3 +247,23 @@ def test_f10_worked_label_and_pareto():
     assert fd.worked_label(row) == "HBM3E x5 + ssd x4, quantized KV"
     assert fd.worked_label({**row, "capacity_tier": "", "on_chip": "edram", "on_chip_mib": "64.0", "quantized_kv": "False"}) == "HBM3E x5 + edram 64 MiB"
     assert fd.pareto([(0.16, 1.003), (0.69, 1.77), (0.77, 1.50), (0.99, 197.0), (1.0, 49.0)]) == [True, False, True, False, True]
+
+
+# --- F11 ---------------------------------------------------------------------------------------------------------------
+
+
+def test_f11_rows_equal_the_data_file_and_the_csv_written(tmp_path):
+    import csv
+
+    with fd.F11_DATA.open(newline="") as f:
+        data = list(csv.DictReader(f))
+    (path,) = fd.build("F11", tmp_path)
+    with path.open(newline="") as f:
+        written = list(csv.DictReader(f))
+    assert len(written) == len(data) == 381
+    for a, b in zip(data, written):
+        assert all(a[k] == b[k] or float(a[k]) == float(b[k]) for k in a)  # every column of the data file, unchanged
+    rows = fd.f11_rows()
+    assert sum(r["plotted"] for r in rows) == 73
+    assert {r["engine_group"] for r in rows} == {fd.F11_PRODUCTION, fd.F11_EAGER}
+    assert all(r["eta"] == pytest.approx(r["predicted_step_ms"] / r["measured_step_ms"], abs=6e-4) for r in rows)

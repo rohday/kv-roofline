@@ -64,7 +64,11 @@ set and selection, one row per capacity option of the grid and for "none": the b
 (most workloads fit, then minimax with the margins, then area), its fit count, losses, the workloads it does not fit and the workloads that only
 this option fits. The fit-first choice is marked; it is the row of its own option.
 
-Output, in `--out` (default results/phase5): `worked_config.csv` (per model groups), `worked_config_shared_models.csv`,
+Calibrated case (`--efficiency calibrated|low|high`, default nominal): the grid sets one efficiency per traffic class
+(`Phase3Grid.efficiency`, `kvroofline.memory.efficiency`), so every row, the static energy of a capacity tier included, is at the longer step
+time, and the direction agreement uses the closed forms at the same efficiencies. The regime of a workload stays defined on the byte ratio.
+
+Output, in `--out` (default results/phase5, or results/phase5/<case> for a calibrated case): `worked_config.csv` (per model groups), `worked_config_shared_models.csv`,
 `worked_config_shared_regimes.csv`, `worked_config_capacity_frontier.csv`, `worked_config_losses.csv` (loss of every workload under each chosen configuration) and
 `worked_config_listed.csv` (excluded workloads and why).
 """
@@ -88,6 +92,7 @@ from kvroofline.dse import regime_config as rc
 from kvroofline.dse.maps import Constraints
 from kvroofline.dse.phase2 import CONSTRAINT_SETS, chip_counts, weight_chip_count
 from kvroofline.dse.select import IN_RANGE, RANKINGS, edp, rank_key
+from kvroofline.memory.efficiency import EFFICIENCY_CASES
 from kvroofline.memory.hardware import BASELINE
 from kvroofline.workload.kv_formats import BF16, FP8
 from kvroofline.workload.model_zoo import ZOO
@@ -216,7 +221,7 @@ def workload_data(model: str, context: int, batch: int, n_chips: int, grid: phas
     m = ZOO[model]
     rows = phase3.sweep_workload3(m, context, batch, grid, n_chips)
     base_feasible = next(r["feasible"] for r in rows if r["interventions"] == "none")
-    cf = rc.closed_forms(model, context, batch, n_chips, next(iter(sets)))
+    cf = rc.closed_forms(model, context, batch, n_chips, next(iter(sets)), grid.efficiency)
     regime = rc.regime(cf.rho, base_feasible)
     quantized = {f.name: f.is_quantized for f in grid.kv_formats}
     n, c_count = len(SELECTIONS), len(space.configs)
@@ -272,7 +277,7 @@ def workload_data(model: str, context: int, batch: int, n_chips: int, grid: phas
         energy.append(ev)
     first = {}
     for set_name in sets:
-        pred = rc.closed_forms(model, context, batch, n_chips, set_name).predictions
+        pred = rc.closed_forms(model, context, batch, n_chips, set_name, grid.efficiency).predictions
         for s, sel in enumerate(SELECTIONS):
             first[(set_name, s)] = pred[sel.ranking][int(sel.published_range)].switch
     return WorkloadData(model, n_chips, context, batch, regime, rc.workload_regime(model, context, batch, n_chips), metric, energy, p2, first)
@@ -709,9 +714,13 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--contexts", nargs="+", type=int, help="contexts (default: 2K to 256K)")
     parser.add_argument("--batches", nargs="+", type=int, help="batch sizes (default: 1 4 16 64 256)")
     parser.add_argument("--jobs", type=int, default=1, help="worker processes (default: 1)")
-    parser.add_argument("--out", type=Path, default=Path("results/phase5"), help="output directory (default: results/phase5)")
+    parser.add_argument("--efficiency", choices=("nominal", *EFFICIENCY_CASES), default="nominal",
+                        help="efficiency of the traffic classes: nominal (eta = 1, the roofline bound; default) or a calibrated case (kvroofline.memory.efficiency)")
+    parser.add_argument("--out", type=Path, help="output directory (default: results/phase5, results/phase5/<case> for a calibrated case)")
     args = parser.parse_args(argv)
-    grid = phase3.Phase3Grid()
+    eff = EFFICIENCY_CASES.get(args.efficiency)
+    out = args.out or Path("results/phase5") / (args.efficiency if eff else "")
+    grid = phase3.Phase3Grid(efficiency=eff)
     if args.contexts:
         grid = replace(grid, contexts=tuple(args.contexts))
     if args.batches:
@@ -720,12 +729,12 @@ def main(argv: list[str] | None = None) -> None:
     space, datas = collect(tuple(args.models), grid, args.jobs)
     swept = time.perf_counter()
     res = solve(datas, space, grid)
-    write_all(args.out, res)
+    write_all(out, res)
     print_summary(res)
     mismatch = sorted({d.key for d in datas if d.regime != d.regime_closed})
     print(f"\n{len(space.configs)} configurations, {len(datas)} workloads; workloads where the regime of the direction check and of "
           f"`workload_regime` differ: {len(mismatch)}")
-    print(f"Wrote {len(res.per_model)} per-model groups to {args.out}; sweep {swept - start:.0f} s, selection {time.perf_counter() - swept:.0f} s")
+    print(f"Wrote {len(res.per_model)} per-model groups to {out}; sweep {swept - start:.0f} s, selection {time.perf_counter() - swept:.0f} s")
 
 
 if __name__ == "__main__":

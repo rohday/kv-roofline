@@ -58,6 +58,7 @@ from kvroofline.dse.phase2 import CONSTRAINT_SETS, chip_counts
 from kvroofline.dse.select import IN_RANGE, RANKINGS, rank_key
 from kvroofline.evidence.compression_range import published_range_label_for_model
 from kvroofline.memory import three_tier as tt
+from kvroofline.memory.efficiency import EfficiencyCase, case_fields
 from kvroofline.memory.hardware import BASELINE
 from kvroofline.workload.analytical_decode import EXPERTS_ACTIVE, KV_WINDOW, RECURRENT_STATE, WEIGHTS, decode_step
 from kvroofline.workload.kv_formats import BF16, FP8, INT2_KIVI, INT4, INT8
@@ -107,6 +108,7 @@ class Phase3Grid:
     bytes_per_weight: float = 2.0
     speculative: SpeculativeDecoding | None = None
     evidence_transfer: bool = True
+    efficiency: EfficiencyCase | None = None  # eta per traffic class of every design (`kvroofline.memory.efficiency`); None: eta = 1
     output_tokens: int = 1024  # sets the KV lifetime (refresh of gain cells); 256 to 16K in the sensitivity cases
     page_tokens: int | None = 16  # paged KV with 16-token blocks; None reads a layer's whole cache (sensitivity)
     # Technology settings (sensitivity cases): corner per technology key ("low" / "high"), ECC, row locality
@@ -172,7 +174,7 @@ def _options(grid: Phase3Grid, n_chips: int, peak: float) -> tuple[list[_Option]
         for mib in grid.legacy_sram_mib:
             for hbm in grid.hbm_configs:
                 hw = replace(BASELINE, name="sweep", peak_flops=peak, sram_capacity=mib * MiB, sram_bandwidth=BASELINE.sram_bandwidth,
-                             hbm_bandwidth=hbm.bandwidth, n_chips=n_chips)
+                             hbm_bandwidth=hbm.bandwidth, n_chips=n_chips, **case_fields(grid.efficiency))
                 d = tt.design_from_hardware(hw, grid.params, hbm)
                 out.append(_Option(tt.BASELINE, "sram", mib, d.on_chip, hbm, d.main, legacy_hw=hw))
         return out, []
@@ -201,9 +203,12 @@ def _options(grid: Phase3Grid, n_chips: int, peak: float) -> tuple[list[_Option]
 
 def _limiter(r: tt.ThreeTierResult, legacy: bool) -> str:
     """'compute' or the tier with the largest time; ties go to the main tier, then the on-chip tier (as Phase 2)."""
-    if r.t_compute >= r.t_memory:
+    if r._uniform:
+        c, times = r.t_compute, [u.time for u in r.tiers]
+    else:
+        c, times = r.t_compute_scaled, list(r.tier_times)
+    if c >= sum(times):
         return "compute"
-    times = [u.time for u in r.tiers]
     i = max((1, 0, 2), key=lambda k: times[k])
     return {0: "sram" if legacy else "onchip", 1: "hbm", 2: "capacity"}[i]
 
@@ -314,6 +319,11 @@ def _hot_differs(step, model: ModelConfig) -> bool:
     return step.sparsity is not None or any(c.name == KV_WINDOW for c in step.data_classes)
 
 
+def _efficiency(grid: Phase3Grid, n_chips: int) -> dict:
+    """The efficiency fields and chip count of the grid's designs: the baseline's efficiency unless the grid sets a case."""
+    return {"efficiency": BASELINE.efficiency, "n_chips": n_chips, **case_fields(grid.efficiency)}
+
+
 def sweep_workload3(model: ModelConfig, context: int, batch: int, grid: Phase3Grid, n_chips: int = 1,
                     peak_flops: float = BASELINE.peak_flops) -> list[dict]:
     """Every design of one workload, one row per design (Phase 2 order for the designs without a capacity tier).
@@ -333,7 +343,7 @@ def sweep_workload3(model: ModelConfig, context: int, batch: int, grid: Phase3Gr
             for opt in plain:
                 if opt.placement == tt.HOT_KV and not hot:
                     continue
-                d = tt.Design("d", opt.main, peak_flops, opt.on_chip, None, BASELINE.efficiency, n_chips)
+                d = tt.Design("d", opt.main, peak_flops, opt.on_chip, None, **_efficiency(grid, n_chips))
                 r = tt.evaluate_three_tier(step, d, opt.placement, moe=model.moe,
                                            attention=grid.attention if opt.placement == tt.HOT_KV else None,
                                            writes=not grid.legacy)
@@ -343,7 +353,7 @@ def sweep_workload3(model: ModelConfig, context: int, batch: int, grid: Phase3Gr
             for opt in offload:
                 if opt.placement == tt.EXPERT_OFFLOAD and model.moe is None:
                     continue
-                d = tt.Design("d", opt.main, peak_flops, opt.on_chip, opt.capacity, BASELINE.efficiency, n_chips)
+                d = tt.Design("d", opt.main, peak_flops, opt.on_chip, opt.capacity, **_efficiency(grid, n_chips))
                 r = tt.evaluate_three_tier(step, d, opt.placement, moe=model.moe, writes=True)
                 if r.tiers[2].stored_bytes == 0:
                     continue  # nothing offloaded

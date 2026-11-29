@@ -32,12 +32,18 @@ limit (`traffic_ratio_limit`). The step is compute-bound where I >= R; because I
 mean of n_v B nu and I_kv, the compute-bound contexts are short ones when the weight side
 exceeds R and long ones when attention itself does (I_kv > R, as for latent attention at high
 HBM bandwidth), so `compute_bound_intervals` returns intervals rather than one boundary.
+
+Efficiency. With one efficiency per traffic class (`kvroofline.memory.efficiency`; weights at eta_w, KV and recurrent state at eta_kv,
+compute at eta_c) the memory time of the step is H / (n BW eta_eff) with H = W_r + K + K_rec and
+eta_eff = (W_r + K + K_rec) / (W_r / eta_w + (K + K_rec) / eta_kv), and the compute time is divided by eta_c. The step is then
+compute-bound where I >= R eta_c / eta_eff (`effective_ridge_point`). Everything is unchanged at eta = 1.
 """
 
 import math
 from dataclasses import dataclass
 
 from kvroofline.analysis.ratios import dequant_intensity, stored_size_factor
+from kvroofline.memory.efficiency import effective_memory_efficiency
 from kvroofline.memory.hardware import BASELINE, HardwareConfig
 from kvroofline.workload.kv_formats import BF16, FULL_PRECISION_BYTES, KVFormat
 from kvroofline.workload.model_params import ATTENTION, ModelConfig
@@ -90,8 +96,18 @@ class GeneralRatios:
         return self.hw.peak_flops / self.hw.hbm_bandwidth
 
     @property
+    def memory_efficiency(self) -> float:
+        """eta_eff of the step: the efficiency of its weight bytes and its KV and state bytes together."""
+        return effective_memory_efficiency(self.weight_read, self.kv_traffic + self.state_traffic, self.hw.efficiency, self.hw.eta_kv)
+
+    @property
+    def effective_ridge_point(self) -> float:
+        """R eta_c / eta_eff: the intensity at which the compute and memory times are equal at the class efficiencies."""
+        return self.ridge_point * self.hw.eta_compute / self.memory_efficiency
+
+    @property
     def compute_bound(self) -> bool:
-        return self.intensity >= self.ridge_point
+        return self.intensity >= self.effective_ridge_point
 
     @property
     def fits(self) -> bool:
@@ -99,10 +115,10 @@ class GeneralRatios:
 
     @property
     def throughput(self) -> float:
-        """Tokens per second at the flat roofline bound (no SRAM tier, efficiency 1)."""
+        """Tokens per second at the flat roofline bound (no SRAM tier) at the efficiencies of `hw` (1 unless set)."""
         n = self.hw.n_chips
         hbm = self.weight_read + self.kv_traffic + self.state_traffic
-        t = max(self.intensity * hbm / (self.hw.peak_flops * n), hbm / (self.hw.hbm_bandwidth * n))
+        t = max(self.intensity * hbm / (self.hw.peak_flops * n * self.hw.eta_compute), hbm / (self.hw.hbm_bandwidth * n * self.memory_efficiency))
         return self.batch * self.tokens_per_request / t
 
 

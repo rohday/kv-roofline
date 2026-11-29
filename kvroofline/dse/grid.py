@@ -7,6 +7,7 @@ interventions being compared.
 
 from dataclasses import dataclass, replace
 
+from kvroofline.memory.efficiency import EfficiencyCase
 from kvroofline.cost.hbm import HBM_GENERATIONS, MAX_STACKS, HBMConfig, HBMGeneration, can_realize, hbm_config, hbm_configurations
 from kvroofline.workload.kv_formats import BF16, INT2_KIVI, INT4, INT8, KVFormat
 from kvroofline.workload.model_params import LLAMA3_8B, LLAMA3_70B, ModelConfig
@@ -57,6 +58,9 @@ class SweepGrid:
     # Accuracy evidence: True counts all evidence of the model's family (default); False only evidence measured on the
     # model itself (sensitivity case; `published_range_label_for_model`).
     evidence_transfer: bool = True
+    # Efficiency of the traffic classes of every design (`kvroofline.memory.efficiency`); None: the efficiency of the baseline
+    # hardware (1, the roofline bound).
+    efficiency: EfficiencyCase | None = None
 
     def __post_init__(self):
         check_chip_count(self.n_chips)

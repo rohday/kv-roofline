@@ -2,7 +2,7 @@
 
 Project context and status: [`MAIN.md`](../MAIN.md). Previous phase: [`phase3-plan.md`](phase3-plan.md), results in Section 4.10 of [`results.md`](../results.md).
 
-Status: **Plan written; scope (option 1, 2 or 3) not yet chosen** (2026-11-21). The DGX Spark is the only measurement device (Ada as fallback), Qwen3-Next-80B-A3B is dropped and Qwen3-30B-A3B is optional. Sections 2 to 9 describe option 3 until the scope is chosen (Section 10). All scope decisions are listed in Section 10; questions that arise during implementation are added to Section 11.
+Status: **Done in reduced scope** (2026-11-30): decode efficiency η from published measurements only, fed into the model as a calibrated case (Section 10, "Chosen scope"). The energy split, attention statistics, page overlap and KV bit-error tolerance were not measured. Sections 2 to 9 describe the full option 3 and remain the plan for that work.
 
 ## 1. Purpose
 
@@ -186,7 +186,14 @@ Hardware and models:
 | 2. Hybrid (recommended) | η and energy from published H100 and A100 data; attention, overlap and error tolerance measured in Hugging Face on Llama-3.2-1B (PyTorch and transformers, no vLLM; about 10 GPU hours, on the local RTX 3050 up to about 8K context or briefly on the Spark for longer contexts) | About 1–1.5 weeks | No own timing runs, so no held-out check of η; the compute-bound regime may have few published points (short Spark runs only for a regime with too few points). First step: count the usable published points (batch, context and step time all stated) |
 | 3. Full revised plan | Everything in Sections 2 to 7 on the Spark with vLLM | About 2–3 weeks | Nothing; costs the vLLM installation on the GB10, exclusive Spark time for the timing runs and Llama-3-8B |
 
-The recommendation keeps the three measurements only an own run can give (overlap, attention in the model's format, error tolerance) and drops what costs most time and risk, while taking η from the baseline-class hardware instead of one unrelated device. Sections 2 to 9 describe option 3 until this is decided; they are rewritten for the chosen option.
+The recommendation keeps the three measurements only an own run can give (overlap, attention in the model's format, error tolerance) and drops what costs most time and risk, while taking η from the baseline-class hardware instead of one unrelated device.
+
+**Chosen scope (2026-11-30): decode efficiency from published measurements only**, because the presentation is on 4 December. Own timing runs in Hugging Face were also set aside: published batch-1 decode in Hugging Face eager reaches only 0.19 to 0.31 of the roofline bound on H100 and A100, which reflects kernel-launch overhead rather than memory (Chen 2026), so such runs would not calibrate the production case.
+
+- **Source.** 381 published decode measurements from four papers (Chen 2026, arXiv:2605.30571; SLIM, arXiv:2607.29575; FlashDecoding++, arXiv:2311.01282; Recasens 2025, arXiv:2503.08311), each converted to η as the model's roofline step time on the paper's own GPU over the measured step time (`data/measurements/eta_literature.csv`; tiers: A printed, B read from a figure, B2 derived, C ambiguous batch or context). No point exceeds η = 1.
+- **Values.** For production decode kernels (vLLM, TensorRT-LLM, FlashDecoding++): weight traffic η_w = 0.70 (0.55 to 0.84), from 67 weight-traffic-bound points; KV traffic η_kv = 0.65 (0.48 to 0.90), from four FlashDecoding++ points at batch 8 or less, the upper value from attention kernels reaching 87 to 96 % of peak bandwidth; compute η_c = 0.70, set equal to η_w because no published decode point is compute-bound. The KV value is the weakest of the three.
+- **Form.** Memory time is the weight-class bytes over η_w times the bandwidth plus the KV-class bytes over η_kv times the bandwidth, per tier, and compute time is the FLOPs over η_c times the peak: the continuous form of one η per regime (`kvroofline/memory/efficiency.py`). Regimes stay labelled by the byte ratio ρ.
+- **Not done.** The energy split, attention statistics, Quest page overlap and KV bit-error tolerance; the questions of Section 1 other than the first stay open, and the corresponding results of Phases 0 to 3 keep their stated ranges.
 
 ## 11. Open questions
 

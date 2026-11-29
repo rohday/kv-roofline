@@ -52,6 +52,11 @@ Conventions:
   used: the KV of the new token is not written, and the recurrent state is read and written at the read bandwidth
   and read energy.
 
+- **Efficiency** (`kvroofline.memory.efficiency`). The times above are the bound at eta = 1. The step times scale the weight-class
+  time of each tier (weights and active experts) by 1 / eta_w, its KV-class time (KV cache, recurrent state) by 1 / eta_kv, and
+  compute by 1 / eta_c, then take the bounds. Dequantization moves no bytes: its operations are in the FLOPs, under eta_c. With the
+  three equal every time is divided by eta; with all three 1 the results of the earlier phases are unchanged.
+
 Multi-chip designs scale every per-chip capacity, bandwidth, in-flight count, static power and peak compute by
 `n_chips`, as the two-tier model does.
 """
@@ -64,6 +69,7 @@ from dataclasses import dataclass, field
 from kvroofline.cost.energy import GiB, MiB, PJ, sram_read_pj_per_bit
 from kvroofline.cost.hbm import HBMConfig, hbm_config
 from kvroofline.cost.params import NOMINAL, CostParams
+from kvroofline.memory.efficiency import class_time
 from kvroofline.memory.hardware import HardwareConfig
 from kvroofline.memory.hierarchical_roofline import _sparse_sram_share
 from kvroofline.memory.technologies import BY_KEY, Value
@@ -173,8 +179,18 @@ class Design:
     peak_flops: float
     on_chip: Tier | None = None
     capacity: Tier | None = None
-    efficiency: float = 1.0
+    efficiency: float = 1.0  # eta of the weight class (weights, active experts)
     n_chips: int = 1
+    efficiency_kv: float | None = None  # eta of the KV class (KV cache, recurrent state); None: equal to `efficiency`
+    efficiency_compute: float | None = None  # eta of compute; None: equal to `efficiency`
+
+    @property
+    def eta_kv(self) -> float:
+        return self.efficiency if self.efficiency_kv is None else self.efficiency_kv
+
+    @property
+    def eta_compute(self) -> float:
+        return self.efficiency if self.efficiency_compute is None else self.efficiency_compute
 
     def tier(self, i: int) -> Tier | None:
         return (self.on_chip, self.main, self.capacity)[i]
@@ -198,7 +214,8 @@ class TierUse:
     read_bytes: float  # bytes moved by reads (after rounding to the access size)
     write_bytes: float
     stored_bytes: float
-    time: float  # s
+    time: float  # s, at efficiency 1
+    weight_time: float = 0.0  # s, the part of `time` spent on weights and active experts (the weight class)
 
 
 @dataclass(frozen=True)
@@ -209,25 +226,59 @@ class ThreeTierResult:
     loads: tuple[Load, ...]
     tiers: tuple[TierUse, TierUse, TierUse]
     t_compute: float  # s, before efficiency scaling
-    efficiency: float
+    efficiency: float  # eta of the weight class
     feasible: bool  # tiers 1 and 2 hold their data
     kv_offloaded_share: float = 0.0  # COLD_KV: share of the global KV in tier 2
     experts_resident: float | None = None  # EXPERT_OFFLOAD: routed experts held in tier 1
     writes: bool = True
+    efficiency_kv: float | None = None  # eta of the KV class; None: equal to `efficiency`
+    efficiency_compute: float | None = None  # eta of compute; None: equal to `efficiency`
+
+    @property
+    def eta_kv(self) -> float:
+        return self.efficiency if self.efficiency_kv is None else self.efficiency_kv
+
+    @property
+    def eta_compute(self) -> float:
+        return self.efficiency if self.efficiency_compute is None else self.efficiency_compute
+
+    @property
+    def _uniform(self) -> bool:
+        return self.eta_kv == self.efficiency == self.eta_compute
 
     @property
     def t_memory(self) -> float:
+        """Sum of the tier times at efficiency 1."""
         return sum(u.time for u in self.tiers)
+
+    @property
+    def t_compute_scaled(self) -> float:
+        """Compute time at its efficiency."""
+        return self.t_compute / self.eta_compute
+
+    @property
+    def tier_times(self) -> tuple[float, float, float]:
+        """Time of each tier at the class efficiencies (the tier's weight-class time over eta_w plus its KV-class time over eta_kv)."""
+        e, k = self.efficiency, self.eta_kv
+        return tuple(class_time(u.weight_time, u.time, e, k) for u in self.tiers)
+
+    @property
+    def t_memory_scaled(self) -> float:
+        return sum(self.tier_times)
 
     @property
     def t_summed(self) -> float:
         """Step time with the memory tiers serialized and compute overlapped (the model's convention)."""
-        return max(self.t_compute, self.t_memory) / self.efficiency
+        if self._uniform:
+            return max(self.t_compute, self.t_memory) / self.efficiency
+        return max(self.t_compute_scaled, self.t_memory_scaled)
 
     @property
     def t_overlapped(self) -> float:
         """Step time with every tier and compute fully concurrent."""
-        return max(self.t_compute, *(u.time for u in self.tiers)) / self.efficiency
+        if self._uniform:
+            return max(self.t_compute, *(u.time for u in self.tiers)) / self.efficiency
+        return max(self.t_compute_scaled, *self.tier_times)
 
     @property
     def t_prefetch(self) -> float:
@@ -235,8 +286,11 @@ class ThreeTierResult:
         max(t_compute, t0 + t1, t2) / eta. Tier 2 sits behind its own link and copy engines, so its transfers can be
         prefetched while the chip reads tiers 0 and 1; this holds when what to fetch is known a step or layer ahead
         (expert routing, layer-ahead or speculative page selection). Without tier 2 it equals `t_summed`."""
-        t = self.tiers
-        return max(self.t_compute, t[0].time + t[1].time, t[2].time) / self.efficiency
+        if self._uniform:
+            t = self.tiers
+            return max(self.t_compute, t[0].time + t[1].time, t[2].time) / self.efficiency
+        t = self.tier_times
+        return max(self.t_compute_scaled, t[0] + t[1], t[2])
 
     @property
     def throughput(self) -> float:
@@ -245,10 +299,14 @@ class ThreeTierResult:
 
     @property
     def limiter(self) -> str:
-        """'compute' or the tier ('tier0', 'tier1', 'tier2') with the largest time."""
-        if self.t_compute >= self.t_memory:
+        """'compute' or the tier ('tier0', 'tier1', 'tier2') with the largest time (compared at the class efficiencies)."""
+        if self._uniform:
+            c, times = self.t_compute, [u.time for u in self.tiers]
+        else:
+            c, times = self.t_compute_scaled, self.tier_times
+        if c >= sum(times):
             return "compute"
-        return f"tier{max(range(3), key=lambda i: self.tiers[i].time)}"
+        return f"tier{max(range(3), key=lambda i: times[i])}"
 
 
 # Tier builders
@@ -283,7 +341,7 @@ def design_from_hardware(hw: HardwareConfig, params: CostParams = NOMINAL, hbm: 
         write_pj_per_bit=hbm_pj,
         static_w=params.hbm_bg_w_per_gib * hw.hbm_capacity / GiB if params.include_hbm_background else 0.0,
     )
-    return Design(hw.name, main, hw.peak_flops, sram, None, hw.efficiency, hw.n_chips)
+    return Design(hw.name, main, hw.peak_flops, sram, None, hw.efficiency, hw.n_chips, hw.efficiency_kv, hw.efficiency_compute)
 
 
 def on_chip_tier(
@@ -535,22 +593,25 @@ def evaluate_three_tier(
                 raise ValueError(f"placement {placement} puts data in tier {i}, which the design does not have")
             uses.append(TierUse(0.0, 0.0, 0.0, 0.0))
             continue
-        rd = wr = time = 0.0
+        rd = wr = time = weight_time = 0.0
         for ld in mine:
             r_moved = tier.bytes_moved(ld.read, ld.granularity)
             w_moved = tier.bytes_moved(ld.written, ld.granularity)
             rd += r_moved
             wr += w_moved
+            before = time
             if r_moved:
                 time += r_moved / tier.effective_bandwidth(tier.read_bandwidth, ld.granularity, n)
             if w_moved:
                 time += w_moved / tier.effective_bandwidth(tier.write_bandwidth, ld.granularity, n)
+            if ld.data_class in (WEIGHTS, EXPERTS_ACTIVE):
+                weight_time += time - before
         stored = {
             0: sum(held0[c] * kv[c].footprint_bytes for c in kv),
             1: step.weight_capacity_bytes + step.state_footprint_bytes + f_kv - stored2,
             2: stored2,
         }[i]
-        uses.append(TierUse(rd, wr, stored, time))
+        uses.append(TierUse(rd, wr, stored, time, weight_time))
 
     feasible = uses[1].stored_bytes <= cap1 and uses[2].stored_bytes <= cap2
     return ThreeTierResult(
@@ -565,6 +626,8 @@ def evaluate_three_tier(
         kv_offloaded_share=offloaded,
         experts_resident=resident,
         writes=writes,
+        efficiency_kv=design.efficiency_kv,
+        efficiency_compute=design.efficiency_compute,
     )
 
 

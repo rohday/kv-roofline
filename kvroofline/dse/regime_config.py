@@ -41,7 +41,15 @@ and is compared with the winning class. Contested cells are those with a design 
 limit of the cell. The switch-point part, over the contested cells won by HBM or KV compression, is the test of `results.md`, Section 4.9
 (`switch_point_agreement`).
 
-Output, in `--out` (default results/phase5): `regime_intervals.csv`, `decision_boundary.csv`, `direction_cells.csv` (every cell with
+Calibrated case (`--efficiency calibrated|low|high`, default nominal): the step time takes one efficiency per traffic class
+(`kvroofline.memory.efficiency`), and every rule above is evaluated on it. With kappa = eta_w / eta_kv the throughput switch point holds on the
+effective ratio kappa rho_kv, so it is crossed at rho* / kappa and C* moves by about eta_kv / eta_w (`general_ceilings.switch_point`); the energy
+and EDP rules take the static energy of the longer step, with each class at its own efficiency (`_option`); the compute-bound test uses the effective
+ridge point. The regime of a cell stays defined on the byte ratio rho >= 1 (regime labels, `rho`, `rho_kv` and `rho_star` are byte ratios), so
+that the groups of the direction check are the same cells as in the nominal case; the side of C* is the part that follows the efficiencies.
+The maps are those of the efficiency case (`SweepGrid.efficiency`, `Phase3Grid.efficiency`).
+
+Output, in `--out` (default results/phase5, or results/phase5/<case> for a calibrated case): `regime_intervals.csv`, `decision_boundary.csv`, `direction_cells.csv` (every cell with
 its regime, side of C*, predicted and winning class, binding limit and, for a disagreement, its cause), `direction_summary.csv`
 (share of agreeing cells per map family, constraint set, ranking, scope and regime or side of C*) and `switch_point.csv`.
 """
@@ -52,7 +60,7 @@ import time
 from collections import Counter, defaultdict
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import replace
-from functools import lru_cache
+from functools import lru_cache, partial
 from pathlib import Path
 from typing import NamedTuple
 
@@ -68,6 +76,7 @@ from kvroofline.dse.phase2 import CONSTRAINT_SETS, PHASE2_GRID, model_maps, weig
 from kvroofline.dse.select import IN_RANGE, RANKINGS
 from kvroofline.dse.verify_phase2 import NEAR_TIE, NO_SRAM, _best_kv
 from kvroofline.evidence.compression_range import published_range_label_for_model
+from kvroofline.memory.efficiency import EFFICIENCY_CASES, EfficiencyCase, case_fields, etas
 from kvroofline.memory.hardware import BASELINE
 from kvroofline.workload import decode_step
 from kvroofline.workload.kv_formats import BF16, FP8, INT4
@@ -131,21 +140,23 @@ class Prediction(NamedTuple):
     hbm: str | None  # HBM configuration chosen for the HBM class (energy and EDP rules)
 
 
-def decide(model: str, context: float, batch: int, n_chips: int, k: float, bytes_per_weight: float = 2.0, in_range: bool = False) -> Prediction:
-    """The throughput rule: the switch-point rule of `verify_phase2.switch_points` at one workload."""
-    m, hw = ZOO[model], replace(NO_SRAM, n_chips=n_chips)
+def decide(model: str, context: float, batch: int, n_chips: int, k: float, bytes_per_weight: float = 2.0, in_range: bool = False,
+           eff: EfficiencyCase | None = None) -> Prediction:
+    """The throughput rule: the switch-point rule of `verify_phase2.switch_points` at one workload, at the efficiencies `eff` (None: 1)."""
+    m, hw = ZOO[model], replace(NO_SRAM, n_chips=n_chips, **case_fields(eff))
     r0 = general_ratios(m, context, batch, hw=hw, bytes_per_weight=bytes_per_weight)
     rho_kv, rho_rec = traffic_split(r0)
     r, s_kv = _best_kv(m, context, batch, hw, bytes_per_weight, in_range)
-    star = switch_point(k, r, rho_rec)
+    star = switch_point(k, r, rho_rec, 1.0 if eff is None else eff.kv_penalty)
     s_hbm = general_ratios(m, context, batch, hw=replace(hw, hbm_bandwidth=k * BASELINE.hbm_bandwidth), bytes_per_weight=bytes_per_weight).throughput / r0.throughput
-    compute_bound = r0.compute_bound or r0.intensity * k >= r0.ridge_point
+    compute_bound = r0.compute_bound or r0.intensity * k >= r0.effective_ridge_point
     return Prediction("kv" if star is not None and rho_kv > star else "hbm", abs(s_kv / s_hbm - 1) < NEAR_TIE, rho_kv, star, compute_bound, None)
 
 
 # Energy and EDP. A memory-bound step on `NO_SRAM` costs E = g (W + K + K_rec) + e_c F + e_d ops_dequant, with g = e_h + P / BW the HBM
 # read energy and the static energy per byte (P: HBM background power per chip, fixed by the capacity), and takes
 # t = (W + K + K_rec) / (n BW) (`kvroofline.cost.energy.step_energy`). An option changes the HBM configuration (e_h, BW) or the KV design.
+# With efficiencies, the weight bytes take W / eta_w and the KV and state bytes (K + K_rec) / eta_kv of the step time, and the static energy follows.
 STATIC_W = NOMINAL.hbm_bg_w_per_gib * BASELINE.hbm_capacity / GiB
 OP_J, DEQ_J = NOMINAL.op_pj * PJ, NOMINAL.deq_op_pj * PJ
 
@@ -165,15 +176,21 @@ def hbm_energy_per_byte(cfg: HBMConfig) -> float:
     return 8 * cfg.generation.read_pj_per_bit * NOMINAL.hbm_read_energy_scale * PJ
 
 
-def _option(name: str, base, step, cfg: HBMConfig, n_chips: int) -> Option:
-    """Energy and time of `step` (the baseline step, or a KV design) on HBM configuration `cfg`, as functions of the baseline KV bytes K."""
-    g, side = hbm_energy_per_byte(cfg) + STATIC_W / cfg.bandwidth, step.weight_bytes + step.state_traffic_bytes
-    a = g * side + OP_J * (step.flops_dense + step.flops_state)
-    kv = g * step.kv_traffic_bytes + OP_J * step.flops_attn + DEQ_J * step.ops_dequant
-    t0, scale = side / (n_chips * cfg.bandwidth), base.kv_traffic_bytes
-    tv = step.kv_traffic_bytes / (scale * n_chips * cfg.bandwidth)
+def _option(name: str, base, step, cfg: HBMConfig, n_chips: int, eff: EfficiencyCase | None = None) -> Option:
+    """Energy and time of `step` (the baseline step, or a KV design) on HBM configuration `cfg`, as functions of the baseline KV bytes K.
+
+    The energy at the efficiencies is that at eta = 1 plus the static energy of the extra step time of each class
+    (STATIC_W / BW times the bytes over eta, less the bytes), which is zero at eta = 1."""
+    eta_w, eta_kv, eta_c = etas(eff)
+    g, static_per_byte = hbm_energy_per_byte(cfg) + STATIC_W / cfg.bandwidth, STATIC_W / cfg.bandwidth
+    side = step.weight_bytes + step.state_traffic_bytes  # weight bytes and the state bytes: the part that does not scale with K
+    side_eff = step.weight_bytes / eta_w + step.state_traffic_bytes / eta_kv
+    a = g * side + static_per_byte * (side_eff - side) + OP_J * (step.flops_dense + step.flops_state)
+    kv = g * step.kv_traffic_bytes + static_per_byte * (step.kv_traffic_bytes / eta_kv - step.kv_traffic_bytes) + OP_J * step.flops_attn + DEQ_J * step.ops_dequant
+    t0, scale = side_eff / (n_chips * cfg.bandwidth), base.kv_traffic_bytes
+    tv = step.kv_traffic_bytes / (scale * n_chips * cfg.bandwidth * eta_kv)
     t = t0 + tv * scale
-    return Option(name, a + kv, t, a, kv / scale, t0, tv, step.flops / (BASELINE.peak_flops * n_chips) > t)
+    return Option(name, a + kv, t, a, kv / scale, t0, tv, step.flops / (BASELINE.peak_flops * n_chips * eta_c) > t)
 
 
 @lru_cache(maxsize=None)
@@ -222,30 +239,32 @@ def _rho_star(ranking: str, h: Option, c: Option, weight_bytes: float) -> float 
     return None if star is None else 0.0 if star == 1e-6 else star
 
 
-def decide_energy(base, designs, n_chips: int, set_name: str, ranking: str, in_range: bool = False) -> Prediction:
+def decide_energy(base, designs, n_chips: int, set_name: str, ranking: str, in_range: bool = False, eff: EfficiencyCase | None = None) -> Prediction:
     """The energy or EDP rule at one workload: compression (best KV design at the baseline HBM) against the best HBM configuration of the set
     (chosen by the closed form); the baseline is a candidate of each class."""
     key = (lambda o: o.energy) if ranking == "energy" else (lambda o: o.energy * o.time)
-    baseline = _option("baseline", base, base, BASELINE_HBM, n_chips)
-    h = min([baseline, *(_option(f"{c.generation.name} x{c.stacks}", base, base, c, n_chips) for c in _allowed_hbm(set_name))], key=key)
-    c = min([baseline, *(_option("kv", base, s, BASELINE_HBM, n_chips) for s, ok in designs if ok or not in_range)], key=key)
+    baseline = _option("baseline", base, base, BASELINE_HBM, n_chips, eff)
+    h = min([baseline, *(_option(f"{c.generation.name} x{c.stacks}", base, base, c, n_chips, eff) for c in _allowed_hbm(set_name))], key=key)
+    c = min([baseline, *(_option("kv", base, s, BASELINE_HBM, n_chips, eff) for s, ok in designs if ok or not in_range)], key=key)
     return Prediction("kv" if key(c) < key(h) else "hbm", abs(key(c) / key(h) - 1) < NEAR_TIE, base.kv_traffic_bytes / base.weight_bytes,
                       _rho_star(ranking, h, c, base.weight_bytes), h.compute_bound or c.compute_bound, h.name)
 
 
-def predict(ranking: str, model: str, context: float, batch: int, n_chips: int, set_name: str, bytes_per_weight: float = 2.0, in_range: bool = False) -> Prediction:
+def predict(ranking: str, model: str, context: float, batch: int, n_chips: int, set_name: str, bytes_per_weight: float = 2.0, in_range: bool = False,
+            eff: EfficiencyCase | None = None) -> Prediction:
     if ranking == "throughput":
-        return decide(model, context, batch, n_chips, hbm_factor(set_name), bytes_per_weight, in_range)
-    return decide_energy(*_designs(model, context, batch, bytes_per_weight), n_chips, set_name, ranking, in_range)
+        return decide(model, context, batch, n_chips, hbm_factor(set_name), bytes_per_weight, in_range, eff)
+    return decide_energy(*_designs(model, context, batch, bytes_per_weight), n_chips, set_name, ranking, in_range, eff)
 
 
-def decision_context(ranking: str, model: str, batch: int, n_chips: int, set_name: str, bytes_per_weight: float, in_range: bool) -> float | None:
+def decision_context(ranking: str, model: str, batch: int, n_chips: int, set_name: str, bytes_per_weight: float, in_range: bool,
+                     eff: EfficiencyCase | None = None) -> float | None:
     """C*: the smallest context at which the rule of `ranking` predicts KV compression, or None. The condition is searched on a logarithmic
     grid (it need not be monotone inside the published range, where the best design inside it vanishes beyond the evidence) and refined by bisection."""
-    return _first_crossing(lambda c: predict(ranking, model, c, batch, n_chips, set_name, bytes_per_weight, in_range).switch == "kv", C_MIN, C_MAX)
+    return _first_crossing(lambda c: predict(ranking, model, c, batch, n_chips, set_name, bytes_per_weight, in_range, eff).switch == "kv", C_MIN, C_MAX)
 
 
-def _model_decisions(name: str) -> list[dict]:
+def _model_decisions(name: str, eff: EfficiencyCase | None = None) -> list[dict]:
     m = ZOO[name]
     c3 = [published_context(m, FP8, None), published_context(m, INT4, None), published_context(m, BF16, QuestSparsity(2048))]
     rows = []
@@ -256,19 +275,19 @@ def _model_decisions(name: str) -> list[dict]:
                 row = {"model": name, "weights": weights, "batch": batch, "chips": n, "constraint_set": set_name, "k": round(hbm_factor(set_name), 4)}
                 for ranking, label in (("throughput", "C_star"), ("energy", "C_star_energy"), ("edp", "C_star_edp")):
                     for in_range in (False, True):
-                        c = decision_context(ranking, name, batch, n, set_name, bytes_per_weight, in_range)
+                        c = decision_context(ranking, name, batch, n, set_name, bytes_per_weight, in_range, eff)
                         row[label + ("_in_range" if in_range else "")] = None if c is None else round(c)
                 rows.append({**row, "C3_FP8_KV": c3[0], "C3_INT4_KV": c3[1], "C3_Quest2048": c3[2]})
     return rows
 
 
-def decision_rows(intervals: list[dict], models: tuple[str, ...] = PHASE2_MODELS, jobs: int = 1) -> list[dict]:
+def decision_rows(intervals: list[dict], models: tuple[str, ...] = PHASE2_MODELS, jobs: int = 1, eff: EfficiencyCase | None = None) -> list[dict]:
     """C*, C*_E and C*_EDP per model, weights, batch and constraint set, with the C1 and C2 of `intervals` and C3."""
     if jobs > 1:
         with ProcessPoolExecutor(jobs) as ex:
-            results = list(ex.map(_model_decisions, models, chunksize=1))
+            results = list(ex.map(partial(_model_decisions, eff=eff), models, chunksize=1))
     else:
-        results = [_model_decisions(name) for name in models]
+        results = [_model_decisions(name, eff) for name in models]
     c = {(r["model"], r["weights"], r["batch"]): r for r in intervals}
     return [{**r, **{x: c[(r["model"], r["weights"], r["batch"])][x] for x in ("C1", "C2")}} for rows in results for r in rows]
 
@@ -293,16 +312,16 @@ class ClosedForms(NamedTuple):
 
 
 @lru_cache(maxsize=None)
-def closed_forms(model: str, context: int, batch: int, n_chips: int, set_name: str) -> ClosedForms:
+def closed_forms(model: str, context: int, batch: int, n_chips: int, set_name: str, eff: EfficiencyCase | None = None) -> ClosedForms:
     rho = general_ratios(ZOO[model], context, batch, hw=replace(NO_SRAM, n_chips=n_chips)).traffic_ratio
     designs = _designs(model, context, batch, 2.0)
-    out = {"throughput": tuple(decide(model, context, batch, n_chips, hbm_factor(set_name), in_range=r) for r in (False, True))}
+    out = {"throughput": tuple(decide(model, context, batch, n_chips, hbm_factor(set_name), in_range=r, eff=eff) for r in (False, True))}
     for ranking in RANKINGS[1:]:
-        out[ranking] = tuple(decide_energy(*designs, n_chips, set_name, ranking, r) for r in (False, True))
+        out[ranking] = tuple(decide_energy(*designs, n_chips, set_name, ranking, r, eff) for r in (False, True))
     return ClosedForms(rho, out)
 
 
-def check_map(family: str, set_name: str, m: RegimeMap, fit_map: RegimeMap) -> list[dict]:
+def check_map(family: str, set_name: str, m: RegimeMap, fit_map: RegimeMap, eff: EfficiencyCase | None = None) -> list[dict]:
     """The direction check of every cell of one regime map. `fit_map` is the map of the same selection without a capacity
     tier (the map itself in Phase 2, the map of the Phase 2 classes in Phase 3): a capacity-bound cell with a design there
     is predicted to go to KV compression."""
@@ -310,7 +329,7 @@ def check_map(family: str, set_name: str, m: RegimeMap, fit_map: RegimeMap) -> l
     rows = []
     for key, cell in m.cells.items():
         model, context, batch = key
-        cf = closed_forms(model, context, batch, n, set_name)
+        cf = closed_forms(model, context, batch, n, set_name, eff)
         reg = regime(cf.rho, cell.baseline["feasible"])
         unrestricted, in_range = cf.predictions[s.ranking]
         pred, thr = (in_range, cf.predictions["throughput"][1]) if s.published_range else (unrestricted, cf.predictions["throughput"][0])
@@ -383,24 +402,25 @@ def summarize(rows: list[dict]) -> list[dict]:
 # --- maps ------------------------------------------------------------------------------------------------------------
 
 
-def _phase2_model_maps(name: str):
-    return model_maps(ZOO[name], SELECTIONS)
+def _phase2_model_maps(name: str, eff: EfficiencyCase | None = None):
+    return model_maps(ZOO[name], SELECTIONS, replace(PHASE2_GRID, efficiency=eff))
 
 
-def phase2_rows(models: tuple[str, ...], jobs: int = 1) -> list[dict]:
+def phase2_rows(models: tuple[str, ...], jobs: int = 1, eff: EfficiencyCase | None = None) -> list[dict]:
     if jobs > 1:
         with ProcessPoolExecutor(jobs) as ex:
-            results = list(ex.map(_phase2_model_maps, models, chunksize=1))
+            results = list(ex.map(partial(_phase2_model_maps, eff=eff), models, chunksize=1))
     else:
-        results = [_phase2_model_maps(name) for name in models]
+        results = [_phase2_model_maps(name, eff) for name in models]
     return [row for maps in results for (set_name, _), by_selection in maps.items() for m in by_selection.values()
-            for row in check_map("Phase 2", set_name, m, m)]
+            for row in check_map("Phase 2", set_name, m, m, eff)]
 
 
 def phase3_rows(models: tuple[str, ...], jobs: int = 1, grid: phase3.Phase3Grid = phase3.Phase3Grid(), log=print) -> list[dict]:
+    """The direction check of the Phase 3 maps of `grid` (its `efficiency` sets the efficiency case)."""
     results = phase3.run_maps(models, SELECTIONS, grid, jobs=jobs, log=log)
     return [row for mm in results.values() for (set_name, n, label), by_selection in mm.maps.items() if label == "all"
-            for s, m in by_selection.items() for row in check_map("Phase 3", set_name, m, mm.maps[(set_name, n, "phase2")][s])]
+            for s, m in by_selection.items() for row in check_map("Phase 3", set_name, m, mm.maps[(set_name, n, "phase2")][s], grid.efficiency)]
 
 
 # --- output ----------------------------------------------------------------------------------------------------------
@@ -473,27 +493,31 @@ def print_summary(rows: list[dict], summary: list[dict]) -> None:
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--jobs", type=int, default=1, help="worker processes (default: 1)")
-    parser.add_argument("--out", type=Path, default=Path("results/phase5"), help="output directory (default: results/phase5)")
+    parser.add_argument("--efficiency", choices=("nominal", *EFFICIENCY_CASES), default="nominal",
+                        help="efficiency of the traffic classes: nominal (eta = 1, the roofline bound; default) or a calibrated case (kvroofline.memory.efficiency)")
+    parser.add_argument("--out", type=Path, help="output directory (default: results/phase5, results/phase5/<case> for a calibrated case)")
     args = parser.parse_args(argv)
+    eff = EFFICIENCY_CASES.get(args.efficiency)
+    out = args.out or Path("results/phase5") / (args.efficiency if eff else "")
     start = time.perf_counter()
     intervals = interval_rows()
-    decisions = decision_rows(intervals, jobs=args.jobs)
-    write_csv(args.out / "regime_intervals.csv", intervals)
-    write_csv(args.out / "decision_boundary.csv", decisions)
+    decisions = decision_rows(intervals, jobs=args.jobs, eff=eff)
+    write_csv(out / "regime_intervals.csv", intervals)
+    write_csv(out / "decision_boundary.csv", decisions)
     print_intervals(intervals)
     first = time.perf_counter()
-    rows = phase2_rows(PHASE2_MODELS, args.jobs)
+    rows = phase2_rows(PHASE2_MODELS, args.jobs, eff)
     middle = time.perf_counter()
-    rows += phase3_rows(phase3.REFERENCE, args.jobs)
+    rows += phase3_rows(phase3.REFERENCE, args.jobs, phase3.Phase3Grid(efficiency=eff))
     end = time.perf_counter()
     summary = summarize(rows)
-    write_csv(args.out / "direction_cells.csv", rows)
-    write_csv(args.out / "direction_summary.csv", summary)
-    write_csv(args.out / "switch_point.csv", [{"family": f, "ranking": r, "scope": s, "r": basis, "agree": a, "total": t}
+    write_csv(out / "direction_cells.csv", rows)
+    write_csv(out / "direction_summary.csv", summary)
+    write_csv(out / "switch_point.csv", [{"family": f, "ranking": r, "scope": s, "r": basis, "agree": a, "total": t}
                                               for basis, flag in (("scope", False), ("unrestricted", True))
                                               for (f, r, s), (a, t) in sorted(switch_point_agreement(rows, flag).items())])
     print_summary(rows, summary)
-    print(f"\nWrote {len(rows):,} cells to {args.out}; intervals and C* {first - start:.0f} s, Phase 2 maps {middle - first:.0f} s, Phase 3 maps {end - middle:.0f} s")
+    print(f"\nWrote {len(rows):,} cells to {out}; intervals and C* {first - start:.0f} s, Phase 2 maps {middle - first:.0f} s, Phase 3 maps {end - middle:.0f} s")
 
 
 if __name__ == "__main__":

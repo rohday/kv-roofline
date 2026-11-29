@@ -54,7 +54,7 @@ from kvroofline.analysis.ceilings import (
 )
 from kvroofline.analysis.efficiency import improvement, sram_speedup_derivative
 from kvroofline.analysis.ratios import Ratios, dequant_intensity, gqa_ratio, kv_bytes_per_token, nominal_read_fraction, nominal_stored_size
-from kvroofline.analysis.step import bandwidth_ratio, hbm_intensity, hit_share, normalized_step_time
+from kvroofline.analysis.step import bandwidth_ratio, hbm_intensity, hit_share, normalized_step_time, uniform_efficiency
 from kvroofline.cost import BASELINE_HBM, HBM_GENERATIONS, MAX_STACKS, HBMConfig, hbm_configurations, step_energy
 from kvroofline.dse.grid import AREA_BUDGETS_MM2, EXTENDED_GRID
 from kvroofline.dse.select import winning_class
@@ -167,6 +167,10 @@ def approximate_time(r: Ratios, variant: str) -> float:
         h = 0.0
     elif variant == "memory_only":
         tau_c = 0.0
+    if not uniform_efficiency(r):  # one efficiency per traffic class: the variants differ in h and tau_c only
+        eta_w, eta_kv, eta_c = r.hw.efficiency, r.hw.eta_kv, r.hw.eta_compute
+        tau = max(tau_c / eta_c, 1 / eta_w + rho * (1 - h) / eta_kv + rho * h / q / eta_kv)
+        return tau * r.weight_bytes / (r.hw.n_chips * r.hw.hbm_bandwidth)
     tau = normalized_step_time(rho, h, q, tau_c)
     return tau * r.weight_bytes / (r.hw.n_chips * r.hw.hbm_bandwidth) / r.hw.efficiency
 

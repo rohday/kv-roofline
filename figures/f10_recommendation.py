@@ -30,7 +30,7 @@ Beyond C2 the direction of the Phase 5 plan (Section 2.3) is KV compression insi
 by about 1/s), then a capacity tier; the green segment shows the tier, the lever that remains once the wall is reached.
 
 Where each number comes from
-- The intervals are `interval_rows_f10` of `kvroofline.analysis.figure_data` from the boundary tables of
+- The intervals are `interval_rows_f10` of `kvroofline.dse.figure_data` from the boundary tables of
   `kvroofline.dse.regime_config`; the CSV columns `lo`, `hi`, `tail_lo` and `tail_hi` are the segment edges.
 - Direction check (Phase 5 plan, Section 2.4): `share_follow` in the CSV is the share of workloads whose regime-map winner is
   the class of the segment (all batches of the model on the same side of C*; beyond C2, the capacity-bound workloads of the

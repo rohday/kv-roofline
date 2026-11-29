@@ -2,8 +2,8 @@
 
 Run from the repository root:
 
-    python -m kvroofline.analysis.figure_data                  # every figure
-    python -m kvroofline.analysis.figure_data --only F1 F3 --jobs 4
+    python -m kvroofline.dse.figure_data                  # every figure
+    python -m kvroofline.dse.figure_data --only F1 F3 --jobs 4
 
 Each figure has a CSV in `--out` (default results/phase5/figures); the plotting scripts of `figures/` read only these files.
 
@@ -24,6 +24,10 @@ Each figure has a CSV in `--out` (default results/phase5/figures); the plotting 
          intervals below C*, from C* to min(C2, C3) and beyond C2, the interventions in order and the share of the
          workloads of the direction check that follow them (`F10.csv`), the worked configuration of each regime
          (`F10_worked.csv`) and the capacity-tier frontier (`F10_frontier.csv`)
+
+    F11  model against measurement: the published decode step times behind the calibrated efficiencies
+         (`data/measurements/eta_literature.csv`, 381 measurements of Chen 2026, SLIM, FlashDecoding++ and Recasens 2025), each
+         with the engine group (production kernels or Hugging Face) and whether the figure draws it (`F11.csv`)
 
 F10 takes the shares and the worked configurations from `results/phase5` (`python -m kvroofline.dse.regime_config` and
 `python -m kvroofline.dse.worked_config`, which this module does not rerun); every other number is computed here.
@@ -57,7 +61,7 @@ from kvroofline.workload.kv_formats import BF16, INT4
 from kvroofline.workload.model_zoo import ZOO
 from kvroofline.workload.sparsity import QuestSparsity
 
-FIGURES = ("F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F10")
+FIGURES = ("F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F10", "F11")
 OUT_DIR = Path("results/phase5/figures")
 RESULTS_DIR = Path("results/phase5")
 NO_SRAM = replace(BASELINE, sram_capacity=0.0)  # the flat roofline: every byte comes from HBM
@@ -132,6 +136,12 @@ F8_MODELS = ("Llama-3-8B", "Llama-3-70B", "gpt-oss-120b", "DeepSeek-V3", "Qwen3-
 F8_POINTS = ((4096, 1), (8192, 64), (131072, 4))
 F8_SPEED = 50.0  # tokens per second per request
 F8_OUTPUT = 1024  # output tokens per request
+
+# F11
+F11_DATA = Path(__file__).resolve().parents[2] / "data" / "measurements" / "eta_literature.csv"
+F11_DATACENTER_GPUS = frozenset({"A100-80GB-SXM", "H100-SXM", "H100-64GB-HBM2", "H100-64GB-HBM2(MMG)"})
+F11_DRAWN_TIERS = frozenset({"A", "B"})  # printed values and values read from a figure; B2 (derived) and C (ambiguous) are not drawn
+F11_PRODUCTION, F11_EAGER = "production kernels", "Hugging Face eager"
 
 # F10
 F10_MODELS = (
@@ -586,6 +596,27 @@ def f8_requirement(w: fit_matrix.Worst, measure: str) -> float | None:
             fit_matrix.ENDURANCE: w.endurance_req.writes_per_cell, fit_matrix.RETENTION: w.retention_req.retention_s}.get(measure)
 
 
+# --- F11: model against measurement ----------------------------------------------------------------------------------
+
+
+def f11_group(engine_class: str) -> str:
+    """Engine group of a measurement: Hugging Face eager (with its CUDA-graph and FlashAttention-2 variants) or production kernels."""
+    return F11_EAGER if engine_class.startswith("HF") else F11_PRODUCTION
+
+
+def f11_rows(path: Path = F11_DATA) -> list[dict]:
+    """Every measurement of the data file with its engine group and `plotted`: datacenter GPU, tier A or B and no flag, the points
+    of the calibration (`kvroofline.memory.efficiency.CALIBRATED_EFFICIENCY`). Numbers are converted; the other columns are kept."""
+    rows = []
+    for r in read_csv(path):
+        row = {k: (float(v) if k in ("peak_bw_TBps", "peak_tflops", "measured_step_ms", "predicted_step_ms", "eta", "rho") else
+                   int(v) if k in ("batch", "context") else v) for k, v in r.items()}
+        row["engine_group"] = f11_group(r["engine_class"])
+        row["plotted"] = r["gpu"] in F11_DATACENTER_GPUS and r["tier"] in F11_DRAWN_TIERS and not r["flag"]
+        rows.append(row)
+    return rows
+
+
 # --- F10: per-regime recommendation ----------------------------------------------------------------------------------
 
 
@@ -737,6 +768,7 @@ def build(figure: str, out: Path = OUT_DIR, results_dir: Path = RESULTS_DIR) -> 
         "F7": lambda: {"F7": f7_rows(), "F7_walls": f7_wall_rows()},
         "F8": lambda: {"F8": f8_rows()},
         "F10": lambda: dict(zip(("F10", "F10_worked", "F10_frontier"), f10_tables(results_dir))),
+        "F11": lambda: {"F11": f11_rows()},
     }[figure]()
     paths = []
     for name, rows in tables.items():

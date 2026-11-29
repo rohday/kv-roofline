@@ -24,6 +24,7 @@ from pathlib import Path
 
 from kvroofline.evidence.compression_range import published_range_label_for_model
 from kvroofline.workload.analytical_decode import decode_step
+from kvroofline.memory.efficiency import case_fields
 from kvroofline.memory.hardware import BASELINE, HardwareConfig
 from kvroofline.memory.hierarchical_roofline import evaluate
 from kvroofline.workload.kv_formats import BF16
@@ -96,6 +97,7 @@ def sweep_workload(
                             sram_bandwidth=sram_bw,
                             hbm_bandwidth=hbm_bw,
                             n_chips=n_chips,
+                            **case_fields(grid.efficiency),
                         )
                         r = evaluate(step, hw)
                         e = step_energy(r, hw, params, hbm)

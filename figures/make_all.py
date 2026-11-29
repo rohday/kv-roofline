@@ -1,6 +1,6 @@
-"""Render every Phase 5 figure from the CSVs of `python -m kvroofline.analysis.figure_data`.
+"""Render every Phase 5 figure from the CSVs of `python -m kvroofline.dse.figure_data`.
 
-    python figures/make_all.py [F1 F2 F3 F4 F10 ...]
+    python figures/make_all.py [F1 F2 F3 F4 F10 F11 ...]
 
 Writes `figures/out/<name>.png` (200 dpi) and `.svg`.
 """
@@ -17,8 +17,9 @@ import f4_onchip  # noqa: E402
 import f5_model_breadth  # noqa: E402
 import f6_pareto  # noqa: E402
 import f10_recommendation  # noqa: E402
+import f11_eta  # noqa: E402
 
-FIGURES = {"F1": f1_roofline, "F2": f2_regime_map, "F3": f3_hbm_vs_kv, "F4": f4_onchip, "F5": f5_model_breadth, "F6": f6_pareto, "F10": f10_recommendation}
+FIGURES = {"F1": f1_roofline, "F2": f2_regime_map, "F3": f3_hbm_vs_kv, "F4": f4_onchip, "F5": f5_model_breadth, "F6": f6_pareto, "F10": f10_recommendation, "F11": f11_eta}
 
 
 def main(argv: list[str]) -> None:

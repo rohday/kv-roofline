@@ -23,8 +23,19 @@ class HardwareConfig:
     hbm_capacity: float  # B
     sram_capacity: float  # B available to the KV cache
     sram_bandwidth: float  # B/s
-    efficiency: float = 1.0  # eta: achieved fraction of the roofline bound; calibrated in validation
+    efficiency: float = 1.0  # eta: achieved fraction of the roofline bound; calibrated in validation (the weight class when the others are set)
     n_chips: int = 1
+    # eta of the KV class (KV cache, recurrent state) and of compute; None: equal to `efficiency` (kvroofline.memory.efficiency)
+    efficiency_kv: float | None = None
+    efficiency_compute: float | None = None
+
+    @property
+    def eta_kv(self) -> float:
+        return self.efficiency if self.efficiency_kv is None else self.efficiency_kv
+
+    @property
+    def eta_compute(self) -> float:
+        return self.efficiency if self.efficiency_compute is None else self.efficiency_compute
 
 
 # Real H100 SXM (80 GB), used for validation with Llama-3-8B.

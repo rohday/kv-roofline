@@ -10,15 +10,16 @@ operation, and P_static the leakage plus background power of all chips:
           + P_static t / B                                    static, proportional to t
 
 The groups are those of `EnergyBreakdown.terms_per_token`. The step time t includes the
-efficiency factor eta (t = tau W / (n BW eta)), so the static term scales as 1 / eta. As B grows
+efficiency factor eta (t = tau W / (n BW eta)), so the static term scales as 1 / eta; with one efficiency per traffic class
+(`step.scaled_times`) the weight-read time of the static term scales by 1 / eta_w and the KV-side time by 1 / eta_kv. As B grows
 at fixed C the hit share h falls to 0 and the step time per request tends to
-`max((W + I_kv k) / P, k / BW) / (n eta)`, so E_tok tends to `energy_floor`.
+`max((W + I_kv k) / (P eta_c), k / (BW eta_kv)) / n`, so E_tok tends to `energy_floor`.
 """
 
 from dataclasses import dataclass
 
 from kvroofline.analysis.ratios import Ratios
-from kvroofline.analysis.step import hit_share, step_time
+from kvroofline.analysis.step import hit_share, step_time, uniform_efficiency
 from kvroofline.cost.energy import GiB, PJ, sram_read_pj_per_bit
 from kvroofline.cost.hbm import HBMConfig, hbm_config
 from kvroofline.cost.params import NOMINAL, CostParams
@@ -85,7 +86,10 @@ def energy_floor(r: Ratios, params: CostParams = NOMINAL) -> EnergyTerms:
     k = kv_bytes_per_request(r)
     w = r.weight_bytes
     per_chip_static = static_power(r, params) / r.hw.n_chips
-    time_per_request = max((w + r.kv_intensity * k) / r.hw.peak_flops, k / r.hw.hbm_bandwidth) / r.hw.efficiency
+    if uniform_efficiency(r):
+        time_per_request = max((w + r.kv_intensity * k) / r.hw.peak_flops, k / r.hw.hbm_bandwidth) / r.hw.efficiency
+    else:
+        time_per_request = max((w + r.kv_intensity * k) / (r.hw.peak_flops * r.hw.eta_compute), k / (r.hw.hbm_bandwidth * r.hw.eta_kv))
     return EnergyTerms(
         weights=0.0,
         kv=k * (hbm_energy_per_byte(r, params) + r.dequant_intensity * params.deq_op_pj * PJ),
@@ -100,20 +104,21 @@ def energy_weights(r: Ratios, params: CostParams = NOMINAL) -> tuple[float, floa
     The weight side is the weight reads, the weight FLOPs and the static energy of the
     weight-read time. The KV side is everything that scales with the KV bytes. Then
     E_step = w + kappa, and compression changes kappa only (see `compression_energy_reduction`).
-    The static energy is P_static times the step time, which includes the efficiency factor eta.
+    The static energy is P_static times the step time, which includes the efficiency factors (eta_w on the weight side, eta_kv on the KV side).
     """
-    n, bw = r.hw.n_chips, r.hw.hbm_bandwidth * r.hw.efficiency  # bw: effective bandwidth, so that W / (n bw) is the weight-read time
+    n = r.hw.n_chips
+    bw_w, bw_kv = r.hw.hbm_bandwidth * r.hw.efficiency, r.hw.hbm_bandwidth * r.hw.eta_kv  # effective bandwidths, so that W / (n bw_w) is the weight-read time
     h, q = hit_share(r), r.hw.sram_bandwidth / r.hw.hbm_bandwidth
     e_h, e_s = hbm_energy_per_byte(r, params), sram_energy_per_byte(r, params)
     p_static = static_power(r, params)
     w_bytes, k = r.weight_bytes, r.kv_traffic_bytes
-    weight_side = w_bytes * (e_h + r.batch * params.op_pj * PJ + p_static / (n * bw))
+    weight_side = w_bytes * (e_h + r.batch * params.op_pj * PJ + p_static / (n * bw_w))
     kv_side = k * (
         (1 - h) * e_h
         + h * e_s
         + r.attn_intensity * params.op_pj * PJ
         + r.dequant_intensity * params.deq_op_pj * PJ
-        + p_static * (1 - h + h / q) / (n * bw)
+        + p_static * (1 - h + h / q) / (n * bw_kv)
     )
     return weight_side, kv_side
 
