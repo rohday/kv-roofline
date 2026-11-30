@@ -267,3 +267,17 @@ def test_f11_rows_equal_the_data_file_and_the_csv_written(tmp_path):
     assert sum(r["plotted"] for r in rows) == 73
     assert {r["engine_group"] for r in rows} == {fd.F11_PRODUCTION, fd.F11_EAGER}
     assert all(r["eta"] == pytest.approx(r["predicted_step_ms"] / r["measured_step_ms"], abs=6e-4) for r in rows)
+
+
+def test_f2_traffic_rows_are_the_decision_boundary_and_the_crossing_batches():
+    rows = fd.f2_traffic_rows()
+    n = fd.weight_chip_count(ZOO[fd.F2_MODEL])
+    cstar = {r["batch"]: r["context"] for r in rows if r["kind"] == "Cstar"}
+    assert cstar[64] == rc.decision_context("throughput", fd.F2_MODEL, 64, n, fd.F2_TRAFFIC_SET, 2.0, True)
+    assert cstar[1] is None and max(cstar) == fd.F2_TRAFFIC_MAX_BATCH  # published range: no crossing at batch 1
+    crossing = {r["trace"]: r["batch"] for r in rows if r["kind"] == "crossing"}
+    assert crossing == {"azure-conversation": 158, "azure-code": 81, "mooncake-conversation": 9}
+    for trace, b in crossing.items():  # the line is orange (H) below B* and violet (K) from B* until the wall
+        line = [r for r in rows if r["kind"] == "traffic" and r["trace"] == trace]
+        assert all(r["class"] == "H" for r in line if r["batch"] < b) and next(r for r in line if r["batch"] == b)["class"] == "K"
+        assert all(r["cstar"] <= r["context"] for r in line if r["class"] == "K")

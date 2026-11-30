@@ -15,7 +15,9 @@ Each figure has a CSV in `--out` (default results/phase5/figures); the plotting 
     F2   regime map of Llama-3-8B on one chip: for the three constraint sets and the unrestricted and published-range
          scopes, the winning class and its speedup over the baseline in each cell of `kvroofline.dse.phase2.model_maps`
          (`F2.csv`; with `capacity_tier_wins`, the cells that the capacity tier wins in the Phase 3 maps, read from
-         `results/phase5`), and C1, C2 and C* as functions of the batch size (`F2_lines.csv`)
+         `results/phase5`), and C1, C2 and C* as functions of the batch size (`F2_lines.csv`); and the traffic overlay: C* and C2 on
+         the batch grid of `kvroofline.dse.real_traffic`, the step-weighted mean context of three traces (Azure conversation and code,
+         Mooncake conversation) against batch with its class and crossing batch (`F2_traffic.csv`)
     F3   interaction of HBM bandwidth and KV compression: the memory-bound speedup k (1 + rho) / (1 + rho / r) on a grid of
          k and r at the traffic ratios of Llama-3-8B at batch 16 and 2K, 8K and 32K tokens (`F3_surface.csv`), the switch
          curve rho = rho* (`F3_switch.csv`) and the designs of the grid with the speedup of the step model and of the
@@ -46,6 +48,7 @@ from kvroofline.analysis import three_tier_forms as ttf
 from kvroofline.analysis.general import capacity_context, crossover_context, general_ratios
 from kvroofline.cost.hbm import BASELINE_HBM, HBM_GENERATIONS, MAX_STACKS, hbm_configurations
 from kvroofline.dse import phase3
+from kvroofline.dse import real_traffic as rt_real
 from kvroofline.dse import regime_config as rc
 from kvroofline.dse.maps import CLASS_LABELS, Selection
 from kvroofline.dse.phase2 import CONSTRAINT_SETS, PHASE2_GRID, model_maps, weight_chip_count
@@ -56,9 +59,9 @@ from kvroofline.memory.hierarchical_roofline import evaluate
 from kvroofline.memory.requirements import DEVICE_LIFETIME_YEARS
 from kvroofline.memory.technologies import TECHNOLOGIES
 from kvroofline.workload.analytical_decode import decode_step
-from kvroofline.workload.attention import AttentionShape
 from kvroofline.workload.kv_formats import BF16, INT4
 from kvroofline.workload.model_zoo import ZOO
+from kvroofline.workload import request_trace as rt
 from kvroofline.workload.sparsity import QuestSparsity
 
 FIGURES = ("F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F10", "F11")
@@ -76,6 +79,9 @@ F1_FORMATS = (BF16, INT4)
 F2_MODEL = "Llama-3-8B"
 F2_SCOPES = {"unrestricted": False, "published range": True}
 F2_LINE_BATCHES = tuple(2**i for i in range(9))  # 1 to 256
+F2_TRAFFIC_SET, F2_TRAFFIC_SCOPE = "up to HBM3E", "published range"  # the map of the real-traffic overlay (`F2_traffic.csv`)
+F2_TRAFFIC_MAX_BATCH = 256
+F2_TRAFFIC = (("azure-conversation", "chat"), ("azure-code", "code"), ("mooncake-conversation", "long-context chat"))
 
 # F3
 F3_MODEL = "Llama-3-8B"
@@ -90,10 +96,6 @@ F4_MODEL = "Llama-3-8B"
 F4_CONTEXT = 32768
 F4_BATCH = 16
 F4_BUDGET = 2048  # Quest token budget: the attention shape matters only for sparse reads
-F4_TECHS = ("sram", "sram-3d", "edram-si", "stt-mram")
-F4_MIB = tuple(64.0 * 2 ** (i / 8) for i in range(49))  # 64 MiB to 4 GiB, as the grid of Phase 3
-F4_ALPHAS = tuple(0.25 * i for i in range(13))  # 0 (uniform over the middle tokens) to 3
-F4_SHAPE = (4, 0.3, 64, 0.3)  # sinks, sink share, recent tokens, recent share: the attention case of the sensitivity runs
 F4_AREA_BUDGET_MM2 = 100.0  # the area budget of the Phase 3 maps
 MIB = 2**20
 
@@ -293,6 +295,30 @@ def f2_line_rows(model_name: str = F2_MODEL, sets: dict[str, tuple[str, ...]] | 
     return rows
 
 
+def f2_traffic_rows(model_name: str = F2_MODEL, set_name: str = F2_TRAFFIC_SET, scope: str = F2_TRAFFIC_SCOPE,
+                    traces: tuple[tuple[str, str], ...] = F2_TRAFFIC) -> list[dict]:
+    """Real traffic on the regime map: C* and the capacity wall C2 on the batch grid of `kvroofline.dse.real_traffic` (kinds `Cstar`
+    and `C2`), and for each trace the step-weighted mean context against batch (kind `traffic`, with C*(B) and the class H, K or W
+    of `real_traffic.classify`) and its crossing batch B* (kind `crossing`)."""
+    published = F2_SCOPES[scope]
+    batches = tuple(b for b in rt_real.BATCH_GRID if b <= F2_TRAFFIC_MAX_BATCH)
+    n = weight_chip_count(ZOO[model_name])
+    base = {"constraint_set": set_name, "scope": scope}
+    rows = []
+    for b in batches:
+        rows.append({**base, "kind": "Cstar", "batch": b, "context": rc.decision_context("throughput", model_name, b, n, set_name, 2.0, published)})
+        rows.append({**base, "kind": "C2", "batch": b, "context": rt_real.wall_context(model_name, b)})
+    for trace, label in traces:
+        mean = rt.step_weighted_mean(rt_real.TRACES[trace][1]())
+        for b in batches:
+            cstar = rc.decision_context("throughput", model_name, b, n, set_name, 2.0, published)
+            rows.append({**base, "kind": "traffic", "trace": trace, "label": label, "batch": b, "context": mean, "cstar": cstar,
+                         "class": rt_real.classify("throughput", model_name, mean, b, set_name, published)})
+        crossing = rt_real.crossing_batch("throughput", model_name, mean, set_name, published)
+        rows.append({**base, "kind": "crossing", "trace": trace, "label": label, "batch": crossing.b_star, "context": mean, "class": "K" if crossing.b_star else None})
+    return rows
+
+
 # --- F3: HBM bandwidth against KV compression ------------------------------------------------------------------------
 
 
@@ -355,64 +381,63 @@ def f3_rows() -> list[dict]:
     return rows
 
 
-# --- F4: on-chip tier, size x attention concentration -----------------------------------------------------------------
+# --- F4, page reuse: share of the KV reads served on chip against the on-chip capacity ---------------------------------
+
+F4_OVERLAP_DATA = Path(__file__).resolve().parents[2] / "data" / "measurements" / "page_overlap.csv"
+F4_REUSE_TECH = "sram-3d"
+F4_REUSE_MIB = tuple(64.0 * 2 ** (i / 8) for i in range(65))  # 64 MiB to 16 GiB per chip
+F4_GAINS = (1.02, 1.05, 1.10, 1.20)
 
 
-def f4_peak(tier: tt.Tier) -> tt.Tier:
-    """The tier at its peak bandwidth (no row-locality, latency or access-size limit), as the closed forms state it."""
-    return replace(tier, row_miss_k0=0.0, latency_s=0.0, outstanding=float("inf"), access_bytes=0.0)
+def f4_overlap_band(path: Path = F4_OVERLAP_DATA) -> tuple[float, float, float]:
+    """(lowest, mean, highest) mean overlap o over the headline rows of the measured page overlap (`page_overlap.csv`)."""
+    values = [float(r["mean_o"]) for r in read_csv(path) if r["headline"] == "True"]
+    return min(values), sum(values) / len(values), max(values)
 
 
-def f4_rows(model_name: str = F4_MODEL, context: int = F4_CONTEXT, batch: int = F4_BATCH, budget: int = F4_BUDGET,
-            techs: tuple[str, ...] = F4_TECHS, mibs: tuple[float, ...] = F4_MIB, alphas: tuple[float, ...] = F4_ALPHAS) -> list[dict]:
-    """Gain of a hot-KV on-chip tier over the baseline design (37.5 MiB of SRAM, baseline HBM, same workload), per
-    technology, size and attention concentration alpha.
+def f4_reuse_tables(model_name: str = F4_MODEL, context: int = F4_CONTEXT, batch: int = F4_BATCH, budget: int = F4_BUDGET,
+                    tech: str = F4_REUSE_TECH, mibs: tuple[float, ...] = F4_REUSE_MIB, gains: tuple[float, ...] = F4_GAINS) -> tuple[list[dict], list[dict], list[dict]]:
+    """Read-set cache on the workload of F4 (`ttf.read_set_cache_bound`, at peak bandwidth, over no tier 0). Three tables:
 
-    `swept_gain` is the step model with every tier at its peak bandwidth and `closed_form_gain` the closed form
-    (1 + rho - a_0 rho_kv (1 - 1/q_0)) / (1 + rho - h rho_kv (1 - 1/q)) with h the hit share of the attention model;
-    `real_gain` is the step model with the row-locality efficiency of the main tier (the Phase 3 maps). `ceiling` is
-    the same form at h = 1, and `g_max_dense` the dense-read ceiling G_max of the size.
+    - the share h of the KV reads served on chip and the gain G against the on-chip capacity per chip, for the capacity bound
+      min(1, Cap / K) and for the read-set cache at the lowest, the mean and the highest measured overlap;
+    - for each target gain, the share h(G) that reaches it, the capacity at which the capacity bound allows that share, and the
+      overlap needed at the largest capacity of the grid (empty where the share is above 1 or the capacity is too small);
+    - marks: the capacity of 100 mm^2 of the technology, 4 GiB, K, D + M, the overlaps, q, rho_kv and the gain at 4 GiB.
     """
     model = ZOO[model_name]
     sparsity = QuestSparsity(token_budget=budget)
-    step = decode_step(model, context, batch, BF16, sparsity, 2.0, None, 1024, 16)
+    n_chips = weight_chip_count(model)
     t = ttf.traffic(model, context, batch, BF16, sparsity)
-    main = tt.main_tier(BASELINE_HBM)
-    peak_main = f4_peak(main)
-    base0 = tt.on_chip_tier("sram", capacity=BASELINE.sram_capacity)
-    q0 = base0.read_bandwidth / main.read_bandwidth
-    a0 = min(1.0, base0.capacity / t.kv_stored)
-    rho, rho_kv = t.rho_kv + t.rho_rec, t.rho_kv
-    designs = {name: tt.Design(name, m, BASELINE.peak_flops, base0) for name, m in (("peak", peak_main), ("real", main))}
-    base_time = {name: tt.evaluate_three_tier(step, d, tt.BASELINE, writes=False).t_summed for name, d in designs.items()}
-    rows = []
-    for key in techs:
-        for mib in mibs:
-            tier0 = tt.on_chip_tier(key, capacity=mib * MIB)
-            q = tier0.read_bandwidth / main.read_bandwidth
-            for alpha in alphas:
-                shape = AttentionShape(*F4_SHAPE, alpha)
-                time = {}
-                for name, m in (("peak", peak_main), ("real", main)):
-                    r = tt.evaluate_three_tier(step, tt.Design(name, m, BASELINE.peak_flops, tier0), tt.HOT_KV, attention=shape, writes=False)
-                    time[name] = r.t_summed
-                    if name == "peak":
-                        h = r.tiers[0].read_bytes / step.kv_traffic_bytes
-                rows.append({
-                    "on_chip": key, "mib": mib, "area_mm2": tier0.area_mm2, "alpha": alpha, "context": context, "batch": batch,
-                    "rho_kv": rho_kv, "q": q, "q0": q0, "hit_share": h,
-                    "swept_gain": base_time["peak"] / time["peak"],
-                    "closed_form_gain": (1 + rho - a0 * rho_kv * (1 - 1 / q0)) / (1 + rho - h * rho_kv * (1 - 1 / q)),
-                    "real_gain": base_time["real"] / time["real"],
-                    "ceiling": (1 + rho - a0 * rho_kv * (1 - 1 / q0)) / (1 + rho - rho_kv * (1 - 1 / q)),
-                    "g_max_dense": ttf.on_chip_gain_ceiling(mib * MIB / t.weights_read, q, BASELINE.sram_capacity / t.weights_read, q0, t.rho_rec),
-                })
-    return rows
+    reads = ttf.quest_reads(model, context, batch, BF16, sparsity)
+    tier = tt.on_chip_tier(tech, capacity=1.0)
+    q = tier.read_bandwidth / tt.main_tier(BASELINE_HBM).read_bandwidth
+    o_low, o_mid, o_high = f4_overlap_band()
+    overlaps = {"low": o_low, "mid": o_mid, "high": o_high}
 
+    def bound(mib: float, o: float) -> ttf.ReadSetBound:
+        return ttf.read_set_cache_bound(reads, o, mib * MIB * n_chips, q, t.rho_kv, t.rho_rec)
 
-def f4_area_rows(techs: tuple[str, ...] = F4_TECHS) -> list[dict]:
-    """The capacity of each technology at the area budget of the maps."""
-    return [{"on_chip": k, "area_mm2": F4_AREA_BUDGET_MM2, "mib": tt.on_chip_tier(k, area_mm2=F4_AREA_BUDGET_MM2).capacity / MIB} for k in techs]
+    curve = []
+    for mib in mibs:
+        share = min(1.0, mib * MIB * n_chips / reads.total)
+        row = {"mib": mib, "share_capacity": share, "gain_capacity": ttf.hot_kv_gain(share, t.rho_kv, t.rho_rec, q)}
+        for name, o in overlaps.items():
+            b = bound(mib, o)
+            row[f"share_{name}"], row[f"gain_{name}"] = b.share, b.gain
+        curve.append(row)
+    targets = []
+    for g in gains:
+        share = ttf.hot_kv_share_for_gain(g, t.rho_kv, t.rho_rec, q)
+        need = ttf.read_set_cache_overlap_for_gain(g, reads, mibs[-1] * MIB * n_chips, q, t.rho_kv, t.rho_rec)
+        targets.append({"gain": g, "share": share, "capacity_mib": None if share is None else share * reads.total / MIB / n_chips,
+                        "overlap_needed_at_largest": need})
+    four = bound(4096.0, o_mid)
+    marks = {"area_100mm2_mib": tt.on_chip_tier(tech, area_mm2=F4_AREA_BUDGET_MM2).capacity / MIB, "four_gib_mib": 4096.0,
+             "kv_reads_mib": reads.total / MIB / n_chips, "dense_plus_metadata_mib": (reads.window + reads.dense + reads.metadata) / MIB / n_chips,
+             "overlap_low": o_low, "overlap_mid": o_mid, "overlap_high": o_high, "q": q, "rho_kv": t.rho_kv,
+             "share_at_4gib": four.share, "gain_at_4gib": four.gain, "gain_at_area_100mm2": bound(tt.on_chip_tier(tech, area_mm2=F4_AREA_BUDGET_MM2).capacity / MIB, o_mid).gain}
+    return curve, targets, [{"name": k, "value": v} for k, v in marks.items()]
 
 
 # --- F5: model breadth -------------------------------------------------------------------------------------------------
@@ -760,9 +785,9 @@ def build(figure: str, out: Path = OUT_DIR, results_dir: Path = RESULTS_DIR) -> 
     """Write the CSVs of one figure to `out`; returns the paths."""
     tables = {
         "F1": lambda: {"F1": f1_rows()},
-        "F2": lambda: {"F2": f2_rows(capacity_wins=f2_capacity_wins(read_csv(results_dir / "direction_cells.csv"))), "F2_lines": f2_line_rows()},
+        "F2": lambda: {"F2": f2_rows(capacity_wins=f2_capacity_wins(read_csv(results_dir / "direction_cells.csv"))), "F2_lines": f2_line_rows(), "F2_traffic": f2_traffic_rows()},
         "F3": lambda: {"F3": f3_rows(), "F3_surface": f3_surface_rows(), "F3_switch": f3_switch_rows()},
-        "F4": lambda: {"F4": f4_rows(), "F4_area": f4_area_rows()},
+        "F4": lambda: dict(zip(("F4", "F4_gains", "F4_marks"), f4_reuse_tables())),
         "F5": lambda: {"F5": f5_rows()},
         "F6": lambda: {"F6": f6_rows()},
         "F7": lambda: {"F7": f7_rows(), "F7_walls": f7_wall_rows()},

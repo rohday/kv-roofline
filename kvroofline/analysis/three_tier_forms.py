@@ -37,6 +37,13 @@ the ECC overhead. No size reaches g >= q. With the hot-KV placement, tier 0 serv
     G_hot = (1 + rho) / (1 + rho - h rho_kv (1 - 1/q)),   ceiling (h = 1) (1 + rho) / (1 + rho_rec + rho_kv / q)
     h(g)  = (1 + rho)(1 - 1/g) / (rho_kv (1 - 1/q))
 
+With Quest the KV reads split into the dense layers D, the page metadata M and the selected pages P (K = K_w + D + M + P,
+with K_w the windowed KV). A tier 0 that keeps the previous step's selected pages (a read-set cache) is filled in the
+order K_w, D, M, and only the selected pages are reused, at the overlap o = |S_t and S_(t-1)| / |S_t| of consecutive
+selections: the bytes served are K_w + D + M + min(o P, room left). Every byte served is held, so h <= min(1, Cap_0 / K), and
+G is G_hot at the resulting h. The bound is an upper bound: the fills of the pages that are not reused, and the writes
+they take, are not counted, and the tier keeps exactly the pages that are selected again.
+
 5.3 Capacity tier. Cold KV: tier 2 holds the share s = max(0, F_g - (Cap_1 - W_s - S - F_w)) / F_g of the global KV
 and serves the same share of its reads, K_2 = s K_g; tier 1 serves M_1 = W_r + 2 S + K - K_2. Expert offload: tier 1
 keeps the R = floor((Cap_1 - W_shared - S - F) / E) most popular experts of E bytes each, and tier 2 serves
@@ -262,6 +269,84 @@ def hot_kv_memory_time(t: Traffic, cap0: float, bw0: float, bw1: float) -> tuple
     held_w, held_g = hot_kv_held(t, cap0)
     on = held_w * t.kv_window_read + held_g * t.kv_global_read
     return on / bw0, (t.weights_read + 2 * t.state + t.kv_read - on) / bw1
+
+
+@dataclass(frozen=True)
+class QuestReads:
+    """KV bytes of a decode step (all requests) by the order in which a read-set cache fills tier 0: the windowed KV, the
+    dense layers (and sparse layers whose selection covers the whole cache), the page metadata and the selected pages."""
+
+    window: float
+    dense: float
+    metadata: float
+    selected: float
+
+    @property
+    def total(self) -> float:
+        return self.window + self.dense + self.metadata + self.selected
+
+
+def quest_reads(model: ModelConfig, context: float, batch: int, kv_format: KVFormat = BF16, sparsity: QuestSparsity | None = None) -> QuestReads:
+    """Split of the KV reads of `traffic` (same arguments) into windowed, dense-layer, metadata and selected-page bytes: of a
+    global group the dense layers are read in full, and of the others one page-size share (the min/max keys of the pages)
+    and the token budget; without `sparsity` all global KV is dense."""
+    window = dense = metadata = selected = 0.0
+    for g in model.layer_groups:
+        if not g.caches_tokens:
+            continue
+        c = g.cached_tokens(context)
+        footprint = batch * c * g.kv_elems_per_token * FULL_PRECISION_BYTES * stored_size_factor(kv_format, c)
+        if not g.is_global:
+            window += footprint
+        elif sparsity is None or sparsity.layer_fraction(c) >= 1.0:
+            dense += footprint
+        else:
+            share_dense = min(sparsity.dense_layers, g.n_layers) / g.n_layers
+            sparse = footprint * (1 - share_dense)
+            dense += footprint * share_dense
+            metadata += sparse / sparsity.page_size
+            selected += sparse * sparsity.token_budget / c
+    return QuestReads(window, dense, metadata, selected)
+
+
+@dataclass(frozen=True)
+class ReadSetBound:
+    """Result of `read_set_cache_bound`: the bytes tier 0 serves per class, the share h of the KV reads, the gain G."""
+
+    hits: QuestReads
+    share: float
+    gain: float
+
+
+def read_set_cache_bound(reads: QuestReads, o: float, cap0: float, q: float, rho_kv: float, rho_rec: float = 0.0) -> ReadSetBound:
+    """Upper bound on a tier 0 of capacity `cap0` (all chips) that keeps the pages selected at the previous step. It is filled
+    with the windowed KV, the dense layers and the page metadata in this order (all read at every step), and the room that is
+    left holds the selected pages, of which the share `o` is selected again: bytes served = min(o P, room left). The share
+    h = served / K is at most min(1, cap0 / K), and the gain over no tier 0 is `hot_kv_gain` at h. Selected pages count only
+    once the dense layers and the metadata fit, so at a capacity below D + M the result does not depend on o."""
+    left = cap0
+    served = []
+    for held in (reads.window, reads.dense, reads.metadata):
+        x = min(held, left)
+        served.append(x)
+        left -= x
+    served.append(min(o * reads.selected, left))
+    hits = QuestReads(*served)
+    h = hits.total / reads.total if reads.total else 0.0
+    return ReadSetBound(hits, h, hot_kv_gain(h, rho_kv, rho_rec, q))
+
+
+def read_set_cache_overlap_for_gain(g: float, reads: QuestReads, cap0: float, q: float, rho_kv: float, rho_rec: float = 0.0) -> float | None:
+    """Smallest overlap o of `read_set_cache_bound` that reaches the gain g; 0 if the windowed KV, the dense layers and the
+    metadata that fit already do, None if no o does (g above the ceiling of the tier, or the capacity below h(g) K)."""
+    h = hot_kv_share_for_gain(g, rho_kv, rho_rec, q)
+    if h is None:
+        return None
+    need = h * reads.total
+    if need > min(cap0, reads.total):
+        return None
+    fixed = reads.window + reads.dense + reads.metadata
+    return 0.0 if need <= fixed else (need - fixed) / reads.selected
 
 
 # --- 5.3 capacity tier -----------------------------------------------------------------------------------------------

@@ -1,93 +1,117 @@
-"""F4: gain of an on-chip tier over the baseline against its size and the attention concentration, per technology
-(data: F4.csv, F4_area.csv)."""
+"""F4: measured page reuse cannot buy back on-chip capacity (data: F4.csv, F4_gains.csv, F4_marks.csv).
 
-import textwrap
+    python f4_onchip.py
 
-import matplotlib.patheffects as pe
-import numpy as np
+Speaker notes
+
+x is the on-chip capacity per chip (3D SRAM, logarithmic, 64 MiB to 16 GiB) and y the share h of the KV reads of a decode step
+that the tier serves. The workload is Llama-3-8B, 32K tokens, batch 16, BF16 KV and Quest with a 2,048-token budget on one chip.
+Its KV reads are K = 11.5 GiB per step: 4.0 GiB of the two dense layers, 3.75 GiB of page metadata and 3.75 GiB of selected pages.
+The horizontal lines are contours of the gain G over a design without an on-chip tier, G = (1 + rho) / (1 + rho - h rho_kv
+(1 - 1/q)) with rho = rho_kv = 0.77 and q = 1.93 (3D SRAM against the baseline HBM): they depend on h only, at h = 0.09, 0.23,
+0.43 and 0.79 for G = 1.02, 1.05, 1.10 and 1.20. The dashed line is the capacity bound h = min(1, Cap / K): a byte can be served
+from the tier only if the tier holds it, and each held byte is read once per step. Above it nothing is reachable (pale).
+
+The magenta band is a read-set cache: the tier keeps the pages selected at the previous step and is the best case of that policy.
+It is filled with the dense layers, then the metadata (both read at every step), and the room left holds selected pages, of
+which the measured share o is selected again: bytes served = D + M + min(o P, room left). The band spans the lowest and the
+highest measured o of the headline rows of `data/measurements/page_overlap.csv` (0.66 to 0.79). It lies on the capacity bound up
+to D + M + o P (10.2 to 10.7 GiB) and then stays below 1, at 0.89 to 0.93; page reuse changes nothing below D + M = 7.75 GiB
+(o does not enter) and lowers h relative to the bound above it. The gain at 4 GiB (G = 1.079) comes from holding the dense
+layers and does not depend on o. At the 100 mm^2 budget (126 MiB of 3D SRAM) the bound gives G = 1.002.
+
+Where the numbers come from
+- o is the share of the oracle top-2,048-token pages (16 tokens each) that were also selected at the previous decode step, per
+  head, layers 0 and 1 excluded; it is measured on Llama-3.2-3B and Qwen3-4B at 8K and 32K tokens (both query-head and KV-head
+  views), 9 or 15 decode steps each. The band is the lowest and highest of the 8 mean values; at 32K tokens, the context of the
+  workload, they are 0.66 to 0.71.
+- The function is `kvroofline.analysis.three_tier_forms.read_set_cache_bound`; the grid is `kvroofline.dse.figure_data.f4_reuse_tables`.
+
+Caveats
+- Pages are chosen by the oracle on the full attention weights, not by the min/max rule of Quest, so the measured o is an
+  upper-quality selection; Quest's own selection can differ in o. One needle-in-a-haystack prompt per context length, 16 decode
+  steps, two models of 3B and 4B parameters (not Llama-3-8B), greedy decoding; Llama-3.2-3B stops after the answer and only the
+  answer steps are used. The overlap with the last 2 and 4 steps (a bigger cache) is in the data file and is not drawn.
+- The bound ignores the fills (pages that are not reused still have to be written into the tier) and the page granularity, and it
+  keeps exactly the pages that are selected again: it overstates what a real cache serves.
+- The gains are at the peak bandwidth of both tiers (the closed forms). With the row-miss efficiency of the main tier of the
+  Phase 3 maps, a given h gives a larger gain, so the contours would lie lower.
+- One workload; the split of K into D, M and P depends on the context and the budget (P is 33% of K here, 11% at 128K).
+"""
+
+from matplotlib.ticker import FixedLocator, FuncFormatter, NullLocator
 
 import style as S
 
 NAME = "f4_onchip"
-TECH_NAMES = {"sram": "planar SRAM", "sram-3d": "3D SRAM", "edram-si": "eDRAM (silicon)", "stt-mram": "STT-MRAM"}
-ROWS = (("swept_gain", "tiers at peak bandwidth\n(closed form)"), ("real_gain", "with row-miss efficiency\nof HBM (Phase 3 model)"))
-LEVELS = (0.8, 0.9, 1.02, 1.04, 1.06, 1.08, 1.1)
+TITLE = "Measured page reuse cannot buy back on-chip capacity"
+XLIM, YLIM = (64.0, 16384.0), (0.0, 1.0)
+XTICKS = (64.0, 256.0, 1024.0, 4096.0, 16384.0)
+YTICKS = (0.0, 0.25, 0.5, 0.75, 1.0)
+BAND_ALPHA = 0.85
 
 
 def _size(mib: float) -> str:
     return f"{mib:g} MiB" if mib < 1024 else f"{mib / 1024:g} GiB"
 
 
-def _halo(w=3.0):
-    return [pe.withStroke(linewidth=w, foreground="#ffffff")]
-
-
-def plot() -> list:
+def plot(name: str = NAME):
     rows = S.read_csv("F4")
-    area = {r["on_chip"]: r["mib"] for r in S.read_csv("F4_area")}
-    techs = list(dict.fromkeys(r["on_chip"] for r in rows))
-    mibs = sorted({r["mib"] for r in rows})
-    alphas = sorted({r["alpha"] for r in rows})
-    lo = min(min(r[c] for r in rows) for c, _ in ROWS)
-    hi = max(max(r[c] for r in rows) for c, _ in ROWS)
-    norm = S.diverging_norm(min(lo, 0.7), max(hi, 1.2))
-    first = rows[0]
-    peak = {t: max(r["swept_gain"] for r in rows if r["on_chip"] == t) for t in techs}
-    real = {t: max(r["real_gain"] for r in rows if r["on_chip"] == t) for t in techs}
-    fig = S.new_figure(
-        "On-chip tier gain is capped by q and size, whatever the attention concentration",
-        f"Llama-3-8B, {S.format_tokens(first['context'])} tokens, batch {first['batch']}, Quest budget 2,048, hot-KV placement; "
-        "gain over the baseline design (37.5 MiB SRAM, HBM3)")
-    left, right, top, bottom = 0.105, 0.885, 0.79, 0.205
-    gap_x, gap_y = 0.016, 0.085
-    w = (right - left - 3 * gap_x) / 4
-    h = (top - bottom - gap_y) / 2
-    x = np.log2(mibs)
-    mesh = None
-    for j, (column, row_label) in enumerate(ROWS):
-        for i, tech in enumerate(techs):
-            ax = fig.add_axes([left + i * (w + gap_x), top - (j + 1) * h - j * gap_y, w, h])
-            S.style_axes(ax, grid=False)
-            grid = {(r["mib"], r["alpha"]): r[column] for r in rows if r["on_chip"] == tech}
-            Z = np.array([[grid[(m, a)] for m in mibs] for a in alphas])
-            mesh = ax.pcolormesh(x, alphas, Z, cmap=S.DIVERGING, norm=norm, shading="gouraud", rasterized=True, zorder=1)
-            levels = [lv for lv in LEVELS if Z.min() < lv < Z.max()]
-            if levels:
-                cs = ax.contour(x, alphas, Z, levels=levels, colors=S.INK, linewidths=0.8, alpha=0.8, zorder=2)
-                ax.clabel(cs, fmt=lambda v: f"{v:g}", fontsize=10.5, inline=True, inline_spacing=3, colors=[S.INK])
-            xa = np.log2(area[tech])
-            ax.axvline(xa, color=S.INK, linewidth=1.0, linestyle=(0, (4, 3)), zorder=3)
-            ax.set_xlim(x[0], x[-1])
-            ax.set_ylim(alphas[0], alphas[-1])
-            ticks = [7, 9, 11]
-            ax.set_xticks(ticks)
-            ax.set_xticklabels([_size(2.0 ** t) for t in ticks] if j == 1 else [])
-            ax.set_yticks([0, 1, 2, 3])
-            if i:
-                ax.set_yticklabels([])
-            if j == 0:
-                q = next(r["q"] for r in rows if r["on_chip"] == tech)
-                ceiling = next(r["ceiling"] for r in rows if r["on_chip"] == tech)
-                ax.set_title(f"{TECH_NAMES[tech]}\nq = {q:.2f}, ceiling {ceiling:.2f}×", fontsize=S.LABEL_SIZE - 0.5, color=S.INK, loc="left", pad=6)
-            if i == 0:
-                ax.set_ylabel("alpha")
-                ax.text(-0.38, 0.5, row_label, transform=ax.transAxes, rotation=90, ha="center", va="center", fontsize=S.NOTE_SIZE, color=S.INK_2)
-            if i == 0 and j == 0:
-                ax.text(xa + 0.1, 2.95, "100 mm²", fontsize=S.NOTE_SIZE - 0.5, color=S.INK, ha="left", va="top", path_effects=_halo())
-    cax = fig.add_axes([right + 0.018, bottom, 0.014, top - bottom])
-    cb = fig.colorbar(mesh, cax=cax)
-    cb.set_label("gain over baseline (×)", fontsize=S.LABEL_SIZE)
-    cb.outline.set_edgecolor(S.AXIS)
-    cb.ax.tick_params(labelsize=S.TICK_SIZE)
-    fig.text((left + right) / 2, 0.122, "on-chip capacity", fontsize=S.LABEL_SIZE, color=S.INK, ha="center", va="center")
-    note = (f"alpha: power-law exponent of the attention over the middle tokens (0 uniform); 4 sinks (30 %) and 64 recent tokens (30 %) fixed. "
-            f"Dashed line: capacity of 100 mm\u00b2 of the technology. Ceiling: gain with every KV read served from the tier (h = 1) at peak bandwidth. "
-            f"Largest gain on the grid at peak bandwidth: {peak['sram']:.2f}\u00d7 SRAM, {peak['sram-3d']:.2f}\u00d7 3D SRAM; "
-            f"with the row-miss efficiency of the main tier (reads of 16-token pages) {real['sram']:.2f}\u00d7 and {real['sram-3d']:.2f}\u00d7.")
-    fig.text(left, 0.052, "\n".join(textwrap.wrap(note, 150)), fontsize=S.NOTE_SIZE, color=S.INK_2, ha="left", va="center")
-    return S.save(fig, NAME)
+    gains = S.read_csv("F4_gains")
+    marks = {r["name"]: r["value"] for r in S.read_csv("F4_marks")}
+    mib = [r["mib"] for r in rows]
+    magenta = S.CLASS_COLORS["onchip"]
+
+    fig = S.headline(TITLE)
+    ax = fig.add_axes([0.085, 0.17, 0.74, 0.63])
+    ax.set_xscale("log", base=2)
+    ax.set_xlim(*XLIM)
+    ax.set_ylim(*YLIM)
+    ax.xaxis.set_major_locator(FixedLocator(XTICKS))
+    ax.xaxis.set_minor_locator(NullLocator())
+    ax.xaxis.set_major_formatter(FuncFormatter(lambda v, _: _size(v)))
+    ax.set_yticks(YTICKS)
+    ax.set_yticklabels([f"{v:g}" for v in YTICKS])
+    ax.tick_params(labelsize=S.VISUAL_TICK, length=5, color=S.AXIS, pad=6)
+    ax.set_xlabel("On-chip capacity per chip (3D SRAM)", fontsize=S.VISUAL_TEXT, color=S.INK_2, labelpad=10)
+    ax.set_ylabel("Share of KV reads served on chip", fontsize=S.VISUAL_TEXT, color=S.INK_2, labelpad=10)
+    S.style_axes(ax, grid=False)
+
+    # nothing above the capacity bound is reachable
+    bound = [r["share_capacity"] for r in rows]
+    ax.fill_between(mib, bound, YLIM[1], color=S.NEUTRAL, linewidth=0, zorder=1)
+
+    # contours of the gain: h depends on G only
+    for r in gains:
+        if r["share"] is None:
+            continue
+        ax.axhline(r["share"], color=S.AXIS, lw=1.3, zorder=2)
+        ax.annotate(f"G = {r['gain']:.2f}", (XLIM[1], r["share"]), xytext=(10, 0), textcoords="offset points", ha="left", va="center",
+                    fontsize=S.VISUAL_TEXT, color=S.INK, annotation_clip=False)
+
+    # budget of the maps and the reference capacity
+    ax.axvline(marks["area_100mm2_mib"], color=S.MUTED, lw=1.0, zorder=2)
+    ax.annotate("100 mm²", (marks["area_100mm2_mib"], 0.985), xytext=(6, 0), textcoords="offset points", ha="left", va="top",
+                fontsize=S.VISUAL_TEXT, color=S.INK_2)
+    ax.plot([marks["four_gib_mib"]] * 2, [0.0, 0.035], color=S.INK, lw=S.MARK_LINE, zorder=5, solid_capstyle="butt", clip_on=False)
+
+    # read-set cache at the measured overlap
+    ax.fill_between(mib, [r["share_low"] for r in rows], [r["share_high"] for r in rows], color=magenta, alpha=BAND_ALPHA, linewidth=0, zorder=3)
+    ax.plot(mib, [r["share_mid"] for r in rows], color=magenta, lw=5.0, solid_capstyle="butt", zorder=3)
+    ax.plot(mib, bound, color=S.INK, lw=S.MARK_LINE, ls=(0, (4, 3)), zorder=4)
+
+    last = rows[-1]
+    ax.annotate(f"read-set cache,\no = {marks['overlap_low']:.2f} to {marks['overlap_high']:.2f}", (XLIM[1], last["share_mid"]),
+                xytext=(10, 0), textcoords="offset points", ha="left", va="center", fontsize=S.VISUAL_TEXT, color=S.INK, annotation_clip=False,
+                linespacing=1.15)
+    ax.text(5200.0, 0.60, "capacity bound\nh = Cap / K", ha="right", va="center", fontsize=S.VISUAL_TEXT, color=S.INK_2, linespacing=1.15)
+    return S.save(fig, name)
+
+
+def main():
+    for path in plot():
+        print(f"wrote {path}")
 
 
 if __name__ == "__main__":
-    for p in plot():
-        print(p)
+    main()

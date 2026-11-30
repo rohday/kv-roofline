@@ -1,0 +1,5 @@
+# Environment of the captures (an NVIDIA GB10 machine, CUDA 13.0); torch is needed only by capture_attention.py.
+# The CUDA 13.0 build of torch comes from https://download.pytorch.org/whl/cu130
+torch==2.14.0+cu130
+transformers==5.23.0
+numpy==2.5.1

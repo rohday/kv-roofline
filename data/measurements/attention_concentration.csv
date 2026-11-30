@@ -1,0 +1,5 @@
+model,context,missed_token_1k_median_pct,missed_token_1k_p90_pct,missed_token_2k_median_pct,missed_token_2k_p90_pct,missed_page_1k_median_pct,missed_page_1k_p90_pct,missed_page_2k_median_pct,missed_page_2k_p90_pct,alpha_implied_median,share_alpha_ge_1_43,share_alpha_ge_1_61,share_alpha_at_grid_limit,neff_median,sink4_median,rec64_median,flags
+unsloth/Llama-3.2-3B-Instruct,8192,1.5453,4.8989,0.7819,2.7935,2.9798,8.1867,1.8236,5.5436,1.0157,0.0465,0.0128,0.0016,2.5515,0.6494,0.2079,layers_0_1_excluded;all_steps
+unsloth/Llama-3.2-3B-Instruct,32768,3.5555,10.9665,2.5505,8.0195,5.4891,15.3680,4.4260,13.1255,0.9355,0.0176,0.0096,0.0016,2.7099,0.6344,0.2043,layers_0_1_excluded;all_steps
+Qwen/Qwen3-4B,8192,0.7365,5.2375,0.2849,2.4904,2.5368,11.3252,1.3201,6.8569,1.3388,0.4145,0.2233,0.0009,4.3688,0.3880,0.3066,layers_0_1_excluded;all_steps
+Qwen/Qwen3-4B,32768,1.7303,9.5834,0.9912,6.2408,4.4799,17.6221,3.0715,13.5005,1.3034,0.3943,0.2325,0.0009,8.3166,0.2149,0.3122,layers_0_1_excluded;all_steps

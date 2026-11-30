@@ -106,6 +106,7 @@ python -m kvroofline.dse.worked_config --jobs 14  # worked configuration per reg
 python -m kvroofline.dse.regime_config --jobs 14 --efficiency calibrated   # the same with the decode efficiency of Phase 4 (also low, high); writes results/phase5/calibrated/
 python -m kvroofline.dse.worked_config --jobs 14 --efficiency calibrated
 python -m kvroofline.dse.calibration_compare      # nominal against calibrated: decision boundaries, map winners, worked configuration
+python -m kvroofline.dse.real_traffic --jobs 14   # crossing batch B* of real traffic (Azure 2023 and Mooncake traces) for the reference models; writes results/phase5/real_traffic.csv
 ```
 
 ### Regression check
@@ -145,7 +146,8 @@ bash scripts/regression/compare.sh ../snapshots/before ../snapshots/after   # li
 ├── data/
 │   ├── model_configs/           Hugging Face config.json of every Phase 2 model; _sources.json (repository used), _derived.json (computed values)
 │   ├── azure_traces/            Azure LLM inference traces 2023 (code and conversation; CC-BY 4.0, attribution in SOURCE.md)
-│   ├── measurements/            eta_literature.csv: published decode measurements converted to the efficiency η (Phase 4)
+│   ├── measurements/            eta_literature.csv: published decode measurements converted to the efficiency η; page_overlap.csv and attention_concentration.csv: summaries of decode-step attention captures (Phase 4; SOURCE.md)
+│   ├── mooncake_traces/         Mooncake FAST'25 request traces (conversation, tool and agent, synthetic; Apache-2.0, attribution in SOURCE.md)
 │   └── ramulator/               closed_loop.csv: Ramulator 2.1 closed-loop sweep (bandwidth and latency by standard, requests in flight, request size); closed_loop_default.csv: the same with Ramulator's default controller
 ├── scripts/
 │   ├── model_configs/           Fetch the configurations, count parameters, write the reference document
@@ -162,7 +164,7 @@ bash scripts/regression/compare.sh ../snapshots/before ../snapshots/after   # li
 │   │   ├── model_zoo.py           The Phase 2 models, built from data/model_configs/
 │   │   ├── kv_formats.py          KV formats: BF16, FP8, INT8, INT4, 2-bit KIVI
 │   │   ├── sparsity.py            Quest-style sparse reads
-│   │   ├── request_trace.py       Request lengths of the Azure LLM inference traces (output-length check of Phase 3)
+│   │   ├── request_trace.py       Request lengths of the Azure and Mooncake traces; step-weighted mean context and batch-mean quantiles
 │   │   ├── speculative.py         Speculative decoding: verified positions and accepted tokens per step
 │   │   ├── attention.py           Analytical attention-concentration model
 │   │   └── analytical_decode.py   FLOPs, weight, KV and recurrent-state traffic, footprint, per-class record (with access granularity and data lifetime), single-tier roofline
@@ -217,7 +219,10 @@ bash scripts/regression/compare.sh ../snapshots/before ../snapshots/after   # li
 │       ├── regime_config.py       Phase 5 regime intervals, decision boundaries and direction check
 │       ├── worked_config.py       Phase 5 worked configuration (minimax loss per regime) and capacity-tier frontier
 │       ├── calibration_compare.py Nominal against calibrated efficiency (Phase 4)
+│       ├── real_traffic.py        Crossing batch B* of real request traffic against the decision boundary (Phase 5)
 │       └── figure_data.py         CSV behind each Phase 5 figure (plotting scripts in figures/)
+├── figures/                     Phase 5 plotting scripts (matplotlib, own requirements.txt); read the CSV of kvroofline/dse/figure_data.py
+├── measurements/                Decode-step attention capture and summary scripts for the DGX Spark (torch, transformers; own requirements.txt)
 ├── tests/                       One test module per package area
 ├── LitSurvey/                   Key papers referenced by the literature review
 └── submission-1-lit-survey/     First course submission (literature review)
